@@ -4,8 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-    ActivityIndicator, Alert, Image, Modal, Platform, Pressable, RefreshControl,
-    ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Image, Modal, Platform, Pressable, RefreshControl,
+  ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../../lib/api';
@@ -84,16 +84,16 @@ function SafeText({ children, style, ...props }: ComponentProps<typeof Text>) {
 function Field({ label, value, onChange, placeholder, numeric = false }: {
   label: string; value: string; onChange: (value: string) => void; placeholder?: string; numeric?: boolean;
 }) {
-  return <View style={s.field}><SafeText style={s.label}>{label}</SafeText>
+  return <View style={s.field}><SafeText allowFontScaling={false} style={s.label}>{label}</SafeText>
     <TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="#a8a29e"
       keyboardType={numeric ? 'decimal-pad' : 'default'} autoCapitalize="none" />
   </View>;
 }
 function Detail({ label, value }: { label: string; value: string | number | null | undefined }) {
-  return <View style={s.detail}><SafeText style={s.detailLabel}>{label}</SafeText><SafeText style={s.detailValue}>{display(value)}</SafeText></View>;
+  return <View style={s.detail}><SafeText allowFontScaling={false} style={s.detailLabel}>{label}</SafeText><SafeText style={s.detailValue}>{display(value)}</SafeText></View>;
 }
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <View style={s.section}><SafeText style={s.sectionTitle}>{title}</SafeText><View style={s.sectionBody}>{children}</View></View>;
+  return <View style={s.section}><SafeText allowFontScaling={false} style={s.sectionTitle}>{title}</SafeText><View style={s.sectionBody}>{children}</View></View>;
 }
 function Button({ title, icon, onPress, secondary = false, disabled = false }: {
   title: string; icon?: IconName; onPress: () => void; secondary?: boolean; disabled?: boolean;
@@ -101,7 +101,7 @@ function Button({ title, icon, onPress, secondary = false, disabled = false }: {
   return <Pressable disabled={disabled} accessibilityRole="button" onPress={onPress}
     style={[s.button, secondary ? s.secondary : s.primary, disabled && s.disabled]}>
     {icon && <Ionicons name={icon} size={17} color={secondary ? C.gold : '#fff'} />}
-    <SafeText style={[s.buttonText, { color: secondary ? C.ink : '#fff' }]}>{title}</SafeText>
+    <SafeText allowFontScaling={false} style={[s.buttonText, { minWidth: Math.ceil(title.length * 9.5) + 18, color: secondary ? C.ink : '#fff' }]}>{title}</SafeText>
   </Pressable>;
 }
 
@@ -128,7 +128,7 @@ export default function VisualizarEstoqueScreen() {
   const updateAdvanced = (key: string, value: string) => setAdvanced(previous => ({ ...previous, [key]: value }));
   const openPicker = (title: string, value: string, options: Option[], onPick: (next: string) => void) => setPicker({ title, value, options, onPick });
   const select = (label: string, value: string, options: Option[], onPick: (next: string) => void) =>
-    <View style={s.field}><SafeText style={s.label}>{label}</SafeText>
+    <View style={s.field}><SafeText allowFontScaling={false} style={s.label}>{label}</SafeText>
       <Pressable onPress={() => openPicker(label, value, options, onPick)} style={s.select}>
         <SafeText style={s.selectValue}>{options.find(option => option.value === value)?.label ?? 'Selecionar'}</SafeText>
         <Ionicons name="chevron-down" size={18} color={C.gold} />
@@ -325,38 +325,38 @@ const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg }, scroll: { flex: 1 }, content: { padding: 16, paddingBottom: 35 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 5, marginBottom: 15 },
   headerIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 11 },
-  headerTitle: { flex: 1, color: C.ink, fontSize: 20, lineHeight: 31, fontWeight: '700' },
+  headerTitle: { flex: 1, minWidth: 0, color: C.ink, fontSize: 20, lineHeight: 31, fontWeight: '700', paddingRight: 12, includeFontPadding: true },
   headerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 9, marginBottom: 16 },
-  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, paddingVertical: 11, borderRadius: 11, minHeight: 44, gap: 6 },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, paddingVertical: 11, borderRadius: 11, minHeight: 44, gap: 6, flexShrink: 0 },
   primary: { backgroundColor: C.gold }, secondary: { backgroundColor: C.card, borderWidth: 1, borderColor: C.border },
-  buttonText: { fontSize: 13, lineHeight: 22, fontWeight: '700' }, disabled: { opacity: 0.45 },
+  buttonText: { fontSize: 13, lineHeight: 22, fontWeight: '700', textAlign: 'center', flexShrink: 0, paddingRight: 10, includeFontPadding: true }, disabled: { opacity: 0.45 },
   feedback: { padding: 28, borderRadius: 16, backgroundColor: C.card, alignItems: 'center', gap: 13 },
   error: { color: C.error, fontSize: 13, lineHeight: 21, textAlign: 'center' }, muted: { color: C.muted, fontSize: 13, lineHeight: 22 },
   itemCard: { padding: 18, borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, gap: 6, marginBottom: 15 },
   itemName: { fontSize: 24, lineHeight: 35, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif', color: C.ink },
   lowBadge: { alignSelf: 'flex-start', backgroundColor: '#fef2f2', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, marginTop: 6 },
-  lowText: { color: C.error, fontSize: 12, fontWeight: '700', lineHeight: 21 },
+  lowText: { color: C.error, fontSize: 12, fontWeight: '700', lineHeight: 21, paddingRight: 10, includeFontPadding: true },
   section: { padding: 17, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, marginBottom: 15 },
-  sectionTitle: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700' },
+  sectionTitle: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700', paddingRight: 12, includeFontPadding: true },
   sectionBody: { borderTopWidth: 1, borderTopColor: '#f0ece5', marginTop: 12, paddingTop: 15, gap: 16 },
   description: { color: C.ink, fontSize: 14, lineHeight: 23 },
-  detail: { gap: 4, minWidth: 0 }, detailLabel: { color: C.muted, fontSize: 12, lineHeight: 20, fontWeight: '600' },
-  detailValue: { color: C.ink, fontSize: 14, lineHeight: 24, fontWeight: '600' },
+  detail: { gap: 4, minWidth: 0, flexShrink: 1 }, detailLabel: { color: C.muted, fontSize: 12, lineHeight: 20, fontWeight: '600', alignSelf: 'stretch', paddingRight: 12, includeFontPadding: true },
+  detailValue: { color: C.ink, fontSize: 14, lineHeight: 24, fontWeight: '600', paddingRight: 12, includeFontPadding: true },
   expenseSection: { backgroundColor: '#f8f3ea', borderRadius: 16, borderWidth: 1, borderColor: '#e8d7bb', padding: 16, marginBottom: 15 },
-  expenseHead: { alignItems: 'flex-start', gap: 12, marginBottom: 18 }, expenseTitle: { fontSize: 17, fontWeight: '700', color: C.ink, lineHeight: 27 },
-  field: { marginBottom: 13, minWidth: 0 }, label: { color: C.ink, fontSize: 13, lineHeight: 22, marginBottom: 7, fontWeight: '600' },
+  expenseHead: { alignItems: 'flex-start', gap: 12, marginBottom: 18 }, expenseTitle: { fontSize: 17, fontWeight: '700', color: C.ink, lineHeight: 27, paddingRight: 12, includeFontPadding: true },
+  field: { marginBottom: 13, minWidth: 0 }, label: { color: C.ink, fontSize: 13, lineHeight: 22, marginBottom: 7, fontWeight: '600', alignSelf: 'stretch', paddingRight: 12, includeFontPadding: true },
   input: { minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: '#e8e0d4', borderRadius: 11, backgroundColor: C.card, fontSize: 14, color: C.ink },
   twoCol: { flexDirection: 'row', gap: 10 }, column: { flex: 1, minWidth: 0 },
-  expand: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12 }, expandText: { color: '#927448', fontSize: 13, lineHeight: 22, fontWeight: '700', flex: 1 },
+  expand: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12 }, expandText: { color: '#927448', fontSize: 13, lineHeight: 22, fontWeight: '700', flex: 1, minWidth: 0, paddingRight: 12, includeFontPadding: true },
   advanced: { backgroundColor: '#fffcf8', borderWidth: 1, borderColor: '#e8d7bb', padding: 13, borderRadius: 11, marginBottom: 14 },
   select: { backgroundColor: C.card, minHeight: 48, borderRadius: 11, borderWidth: 1, borderColor: '#e8e0d4', paddingHorizontal: 12, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 10 },
   selectValue: { flex: 1, color: C.ink, fontSize: 14, lineHeight: 23 },
   purchaseList: { gap: 10, marginTop: 12 }, purchaseCard: { padding: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 12, gap: 10 },
-  purchaseAlternate: { backgroundColor: '#f2eee7' }, purchaseName: { color: C.ink, fontSize: 16, lineHeight: 25, fontWeight: '700' },
-  purchaseMeta: { flexDirection: 'row', gap: 15 }, purchaseActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, marginTop: 4 },
+  purchaseAlternate: { backgroundColor: '#f2eee7' }, purchaseName: { color: C.ink, fontSize: 16, lineHeight: 25, fontWeight: '700', paddingRight: 12, includeFontPadding: true },
+  purchaseMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 15 }, purchaseActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, marginTop: 4 },
   empty: { color: C.muted, fontSize: 13, lineHeight: 22, paddingVertical: 22, textAlign: 'center' },
   totalRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f0e5d4', borderWidth: 1, borderColor: '#e8d7bb', padding: 14, borderRadius: 12, marginTop: 16 },
-  totalLabel: { color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '600' }, totalAmount: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700' },
+  totalLabel: { color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '600', paddingRight: 10, includeFontPadding: true }, totalAmount: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700', paddingRight: 10, includeFontPadding: true },
   footer: { color: C.muted, fontSize: 12, lineHeight: 20, textAlign: 'center', paddingTop: 13 },
   modalOverlay: { flex: 1, justifyContent: 'center', backgroundColor: '#0008', padding: 20 },
   pickerCard: { backgroundColor: C.card, padding: 18, borderRadius: 17, maxHeight: '80%' },
@@ -371,6 +371,6 @@ const s = StyleSheet.create({
   drawerScroll: { flex: 1 }, drawerContent: { padding: 14, paddingBottom: 28 },
   drawerSection: { color: '#b1a698', fontSize: 10, fontWeight: '700', letterSpacing: 1.6, lineHeight: 20, marginBottom: 14, marginTop: 14 },
   drawerItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, minHeight: 48, gap: 12, borderRadius: 10 },
-  drawerActive: { backgroundColor: '#665949' }, drawerItemText: { color: '#eee7db', fontSize: 14, lineHeight: 23, fontWeight: '600' },
+  drawerActive: { backgroundColor: '#665949' }, drawerItemText: { flex: 1, minWidth: 0, color: '#eee7db', fontSize: 14, lineHeight: 23, fontWeight: '600', paddingRight: 12, includeFontPadding: true },
   drawerLogout: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 20, borderTopWidth: 1, borderTopColor: '#ffffff22' },
 });

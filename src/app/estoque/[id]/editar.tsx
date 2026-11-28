@@ -4,8 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-    ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
-    ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../../lib/api';
@@ -78,7 +78,7 @@ async function authHeaders() {
   return { Authorization: `Bearer ${token}` };
 }
 function SafeText({ children, style, ...props }: ComponentProps<typeof Text>) {
-  return <Text {...props} textBreakStrategy="simple" style={[{ includeFontPadding: true, paddingRight: 4 }, style]}>{children}</Text>;
+  return <Text {...props} textBreakStrategy="simple" style={[{ includeFontPadding: true, paddingRight: 12 }, style]}>{children}</Text>;
 }
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <View style={s.field}><SafeText style={s.label}>{label}</SafeText>{children}</View>;
@@ -344,37 +344,37 @@ const s = StyleSheet.create({
   headerTitle: { flex: 1, color: C.ink, fontWeight: '700', fontSize: 19, lineHeight: 30 },
   content: { padding: 17, paddingBottom: 45 },
   backLink: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 13 },
-  backText: { color: C.gold, fontSize: 13, lineHeight: 23, fontWeight: '600' },
+  backText: { color: C.gold, fontSize: 13, lineHeight: 23, fontWeight: '600', minWidth: 153, paddingRight: 12, flexShrink: 0 },
   heading: { fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif', fontSize: 29, lineHeight: 42, color: C.ink },
   subtitle: { fontSize: 13, lineHeight: 22, color: C.muted, marginTop: 2, marginBottom: 21 },
   center: { paddingVertical: 60, alignItems: 'center' },
   card: { backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 17, marginBottom: 15 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 20 },
   iconBox: { width: 40, height: 40, backgroundColor: '#f4ede2', borderRadius: 11, justifyContent: 'center', alignItems: 'center' },
-  sectionTitle: { color: C.ink, fontWeight: '700', fontSize: 17, lineHeight: 27, flex: 1 },
-  label: { color: '#51473d', fontSize: 13, lineHeight: 23, fontWeight: '600', marginBottom: 8 },
-  field: { marginBottom: 16 },
+  sectionTitle: { color: C.ink, fontWeight: '700', fontSize: 17, lineHeight: 27, flex: 1, minWidth: 0, paddingRight: 14 },
+  label: { color: '#51473d', fontSize: 13, lineHeight: 23, fontWeight: '600', marginBottom: 8, width: '100%', paddingRight: 16, flexShrink: 0 },
+  field: { marginBottom: 16, minWidth: 0 },
   input: { minHeight: 49, borderWidth: 1, borderColor: '#e8e0d4', borderRadius: 12, backgroundColor: '#fff', paddingHorizontal: 13, paddingVertical: 10, fontSize: 14, color: C.ink, includeFontPadding: true },
   multiline: { minHeight: 99 }, readOnly: { backgroundColor: '#f8f5f0', opacity: 0.72 },
   select: { borderWidth: 1, borderColor: '#e8e0d4', borderRadius: 12, minHeight: 49, paddingHorizontal: 13, paddingVertical: 10, flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: '#fff' },
   selectText: { flex: 1, color: C.ink, fontSize: 14, lineHeight: 23 }, placeholder: { color: C.muted },
   choiceRow: { flexDirection: 'row', gap: 12, marginBottom: 17 },
   choice: { minWidth: 110, paddingVertical: 13, paddingHorizontal: 16, borderWidth: 1, borderColor: C.border, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  choiceActive: { borderColor: C.gold, backgroundColor: '#f4ede2' }, choiceText: { color: C.ink, fontWeight: '700', fontSize: 14, lineHeight: 23 },
+  choiceActive: { borderColor: C.gold, backgroundColor: '#f4ede2' }, choiceText: { color: C.ink, fontWeight: '700', fontSize: 14, lineHeight: 23, minWidth: 42, paddingRight: 12, flexShrink: 0 },
   productList: { marginTop: 11, maxHeight: 260, borderRadius: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, overflow: 'hidden' },
   productOption: { flexDirection: 'row', gap: 8, paddingHorizontal: 13, paddingVertical: 13, borderBottomWidth: 1, borderColor: C.border },
   productOptionName: { flex: 1, fontSize: 13, lineHeight: 21, color: C.ink, fontWeight: '600' },
-  productCode: { fontSize: 11, lineHeight: 20, color: C.muted }, helper: { color: C.muted, fontSize: 12, lineHeight: 21, padding: 13 },
+  productCode: { fontSize: 11, lineHeight: 20, color: C.muted, flexShrink: 1, maxWidth: 115 }, helper: { color: C.muted, fontSize: 12, lineHeight: 21, padding: 13 },
   error: { color: C.error, fontSize: 13, lineHeight: 22, marginBottom: 12 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end' },
   outlineButton: { minHeight: 45, borderWidth: 1, borderColor: C.border, borderRadius: 11, backgroundColor: '#fff', paddingHorizontal: 15, paddingVertical: 11, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 7, marginBottom: 8 },
-  outlineText: { color: '#80623d', fontSize: 13, lineHeight: 22, fontWeight: '700' },
+  outlineText: { color: '#80623d', fontSize: 13, lineHeight: 22, fontWeight: '700', paddingRight: 14, flexShrink: 0 },
   saveButton: { minHeight: 45, borderRadius: 11, backgroundColor: C.gold, paddingHorizontal: 16, paddingVertical: 11, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  saveText: { fontSize: 13, lineHeight: 22, color: '#fff', fontWeight: '700' }, disabled: { opacity: 0.48 },
+  saveText: { fontSize: 13, lineHeight: 22, color: '#fff', fontWeight: '700', paddingRight: 14, flexShrink: 0 }, disabled: { opacity: 0.48 },
   modalBackdrop: { flex: 1, justifyContent: 'center', backgroundColor: '#0008', padding: 20 },
   modalCard: { backgroundColor: '#fff', borderRadius: 18, padding: 18, maxHeight: '80%' },
   modalHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-  modalTitle: { flex: 1, fontSize: 17, lineHeight: 28, fontWeight: '700', color: C.ink }, modalList: { flexGrow: 0 },
+  modalTitle: { flex: 1, minWidth: 0, fontSize: 17, lineHeight: 28, fontWeight: '700', color: C.ink, paddingRight: 14 }, modalList: { flexGrow: 0 },
   modalOption: { paddingVertical: 13, flexDirection: 'row', gap: 10, alignItems: 'center', borderBottomWidth: 1, borderColor: C.border },
   modalOptionText: { color: C.ink, fontSize: 14, lineHeight: 23, flex: 1 },
 });

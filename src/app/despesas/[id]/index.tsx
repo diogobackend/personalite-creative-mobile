@@ -4,8 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-    ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet,
-    Text, View,
+  ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet,
+  Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../../lib/api';
@@ -70,8 +70,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Não foi possível carregar a despesa.';
 }
 function Detail({ label, value }: { label: string; value: ReactNode }) {
+  const isDate = label === 'Data' || label.startsWith('Data ') || label === 'Última atualização';
   return <View style={styles.detail}>
-    <Text style={styles.detailLabel}>{label}</Text>
+    <View style={styles.detailHeading}>
+      {isDate && <Ionicons name="calendar-outline" size={15} color={C.gold} />}
+      <Text allowFontScaling={false} style={styles.detailLabel}>{label}</Text>
+    </View>
     <Text style={styles.detailValue}>{value}</Text>
   </View>;
 }
@@ -79,7 +83,7 @@ function Section({ title, icon, children }: { title: string; icon: IconName; chi
   return <View style={styles.section}>
     <View style={styles.sectionHeader}>
       <View style={styles.iconBox}><Ionicons name={icon} size={20} color={C.gold} /></View>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      <Text allowFontScaling={false} style={styles.sectionTitle}>{title}</Text>
     </View>
     {children}
   </View>;
@@ -89,7 +93,7 @@ function NavigationButton({ label, icon, onPress, primary = false }: {
 }) {
   return <Pressable onPress={onPress} accessibilityRole="button" style={[styles.button, primary && styles.primaryButton]}>
     <Ionicons name={icon} size={18} color={primary ? '#fff' : C.gold} />
-    <Text style={[styles.buttonText, primary && styles.primaryText]}>{label}</Text>
+    <Text allowFontScaling={false} style={[styles.buttonText, primary && styles.primaryText]}>{label}</Text>
   </Pressable>;
 }
 
@@ -178,7 +182,7 @@ export default function DetalheDespesaScreen() {
             <Text style={styles.name}>{expense.name}</Text>
             <Text style={styles.muted}>{CATEGORY[expense.category] ?? expense.category}</Text>
             <View style={[styles.status, status === 'PAID' ? styles.statusPaid : status === 'CANCELLED' ? styles.statusCancelled : status === 'PARTIALLY_PAID' ? styles.statusPartial : styles.statusPending]}>
-              <Text style={styles.statusText}>{STATUS[expense.status] ?? expense.status}</Text>
+              <Text allowFontScaling={false} style={styles.statusText}>{STATUS[expense.status] ?? expense.status}</Text>
             </View>
             <View style={styles.heroDivider} />
             <Text style={styles.detailLabel}>VALOR TOTAL</Text>
@@ -244,20 +248,20 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   content: { paddingHorizontal: 16, paddingTop: 19, paddingBottom: 45 },
   navigation: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 9, marginBottom: 20 },
-  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 11, borderWidth: 1, borderColor: C.border, borderRadius: 11, backgroundColor: '#fff' },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', flexShrink: 0, gap: 7, paddingHorizontal: 14, paddingVertical: 11, borderWidth: 1, borderColor: C.border, borderRadius: 11, backgroundColor: '#fff' },
   primaryButton: { backgroundColor: C.gold, borderColor: C.gold },
-  buttonText: { color: C.gold, fontWeight: '700', fontSize: 12, lineHeight: 20 },
+  buttonText: { color: C.gold, fontWeight: '700', fontSize: 12, lineHeight: 22, includeFontPadding: true, flexShrink: 0, paddingRight: 5 },
   primaryText: { color: '#fff' },
-  pageTitle: { fontSize: 27, lineHeight: 38, color: C.ink, fontFamily: 'serif', marginBottom: 17 },
+  pageTitle: { fontSize: 27, lineHeight: 40, color: C.ink, fontFamily: 'serif', marginBottom: 17, includeFontPadding: true },
   feedback: { minHeight: 240, borderRadius: 15, backgroundColor: C.card, justifyContent: 'center', alignItems: 'center', gap: 14, padding: 23 },
   error: { color: C.red, fontSize: 13, lineHeight: 22, marginTop: 10 },
   muted: { color: C.muted, fontSize: 13, lineHeight: 22, marginTop: 5 },
   hero: { backgroundColor: C.pale, borderRadius: 17, borderWidth: 1, borderColor: '#e8dfd2', padding: 20, marginBottom: 16 },
-  name: { color: C.ink, fontWeight: '700', fontSize: 21, lineHeight: 31 },
+  name: { color: C.ink, fontWeight: '700', fontSize: 21, lineHeight: 33, includeFontPadding: true, flexShrink: 1 },
   status: { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, alignSelf: 'flex-start', marginTop: 12 },
   statusPaid: { backgroundColor: '#dcfce7' }, statusPending: { backgroundColor: '#fef3c7' },
   statusPartial: { backgroundColor: '#dbeafe' }, statusCancelled: { backgroundColor: '#fee2e2' },
-  statusText: { color: C.ink, fontWeight: '700', fontSize: 12, lineHeight: 20 },
+  statusText: { color: C.ink, fontWeight: '700', fontSize: 12, lineHeight: 22, includeFontPadding: true, paddingRight: 5 },
   heroDivider: { height: 1, backgroundColor: '#e4d8c7', marginTop: 20, marginBottom: 17 },
   total: { color: C.ink, fontSize: 30, fontWeight: '700', lineHeight: 43, marginTop: 7 },
   moneyCards: { gap: 10, marginTop: 17 },
@@ -268,17 +272,17 @@ const styles = StyleSheet.create({
   section: { borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, padding: 18, marginBottom: 15, gap: 14 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, borderBottomWidth: 1, borderBottomColor: '#f0ebe5', paddingBottom: 14 },
   iconBox: { width: 37, height: 37, borderRadius: 11, backgroundColor: '#f5efe6', alignItems: 'center', justifyContent: 'center' },
-  sectionTitle: { flex: 1, fontSize: 17, fontWeight: '700', lineHeight: 27, color: C.ink },
-  detail: { gap: 5 },
-  detailLabel: { color: '#94887b', fontSize: 11, letterSpacing: 0.4, lineHeight: 19, fontWeight: '600' },
-  detailValue: { color: C.ink, fontSize: 14, lineHeight: 23, fontWeight: '600' },
+  sectionTitle: { flex: 1, minWidth: 0, fontSize: 17, fontWeight: '700', lineHeight: 29, color: C.ink, includeFontPadding: true, paddingRight: 6 },
+  detail: { gap: 5, minWidth: 0 }, detailHeading: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, minWidth: 0 },
+  detailLabel: { color: '#94887b', fontSize: 11, letterSpacing: 0.4, lineHeight: 21, fontWeight: '600', includeFontPadding: true, flexShrink: 1, paddingRight: 5 },
+  detailValue: { color: C.ink, fontSize: 14, lineHeight: 24, fontWeight: '600', includeFontPadding: true, flexShrink: 1 },
   subtitle: { color: C.ink, fontWeight: '700', fontSize: 14, lineHeight: 24 },
   productRow: { borderWidth: 1, borderColor: C.border, borderRadius: 11, backgroundColor: '#fdfbf8', padding: 13, gap: 8 },
-  productName: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  linkText: { color: C.gold, fontSize: 13, lineHeight: 22, fontWeight: '700', flex: 1 },
-  productValue: { color: C.ink, fontSize: 14, fontWeight: '700', lineHeight: 24 },
+  productName: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, minWidth: 0 },
+  linkText: { color: C.gold, fontSize: 13, lineHeight: 23, fontWeight: '700', flex: 1, minWidth: 0, includeFontPadding: true },
+  productValue: { color: C.ink, fontSize: 14, fontWeight: '700', lineHeight: 24, includeFontPadding: true },
   movement: { padding: 14, borderRadius: 12, backgroundColor: '#faf8f5', borderWidth: 1, borderColor: C.border, gap: 6 },
-  movementCode: { color: C.muted, fontSize: 12, lineHeight: 20, fontWeight: '700' },
-  movementValue: { color: C.ink, fontSize: 19, lineHeight: 30, fontWeight: '700' },
+  movementCode: { color: C.muted, fontSize: 12, lineHeight: 21, fontWeight: '700', includeFontPadding: true },
+  movementValue: { color: C.ink, fontSize: 19, lineHeight: 32, fontWeight: '700', includeFontPadding: true },
   inText: { color: C.green }, outText: { color: C.red },
 });

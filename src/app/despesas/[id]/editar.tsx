@@ -37,6 +37,25 @@ const PRODUCT_CATEGORIES: Option[] = [
 const money = (value: string) => Number(value.replace(',', '.'));
 const currency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 const dateOnly = (date: string) => date.split('T')[0];
+const toBrazilianDate = (iso: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
+};
+const maskBrazilianDate = (value: string) => {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  return digits.slice(0, 2) + (digits.length > 2 ? '/' + digits.slice(2, 4) : '') + (digits.length > 4 ? '/' + digits.slice(4) : '');
+};
+const toIsoDate = (br: string): string | null => {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(br);
+  if (!match) return null;
+  const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
+  const date = new Date(year, month - 1, day, 12);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return `${match[3]}-${match[2]}-${match[1]}`;
+};
+const brFromDate = (date: Date) => `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const errorMessage = (error: unknown) => axios.isAxiosError(error)
   ? (typeof error.response?.data?.message === 'string' ? error.response.data.message : 'Não foi possível atualizar a despesa.')
   : error instanceof Error ? error.message : 'Ocorreu um erro inesperado.';
@@ -49,21 +68,21 @@ function Field({ label, value, onChange, numeric, multiline, placeholder }: {
   label: string; value: string; onChange: (value: string) => void; numeric?: boolean; multiline?: boolean; placeholder?: string;
 }) {
   return <View style={s.field}>
-    <Text style={s.label}>{label}</Text>
+    <Text allowFontScaling={false} style={s.label}>{label}</Text>
     <TextInput style={[s.input, multiline && { minHeight: 100, textAlignVertical: 'top' }]}
       value={value} onChangeText={onChange} keyboardType={numeric ? 'decimal-pad' : 'default'}
       placeholder={placeholder} placeholderTextColor="#a8a29e" multiline={multiline} />
   </View>;
 }
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <View style={s.section}><Text style={s.sectionTitle}>{title}</Text>{children}</View>;
+  return <View style={s.section}><Text allowFontScaling={false} style={s.sectionTitle}>{title}</Text>{children}</View>;
 }
 function Button({ label, icon, onPress, secondary, disabled }: {
   label: string; icon?: keyof typeof Ionicons.glyphMap; onPress: () => void; secondary?: boolean; disabled?: boolean;
 }) {
   return <Pressable disabled={disabled} onPress={onPress} style={[s.button, secondary ? s.secondary : s.primary, disabled && { opacity: 0.45 }]}>
     {icon && <Ionicons name={icon} size={18} color={secondary ? C.dark : C.white} />}
-    <Text style={[s.buttonText, secondary && { color: C.dark }]}>{label}</Text>
+    <Text allowFontScaling={false} style={[s.buttonText, secondary && { color: C.dark }]}>{label}</Text>
   </Pressable>;
 }
 export default function EditarDespesa() {
@@ -83,10 +102,11 @@ export default function EditarDespesa() {
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [search, setSearch] = useState('');
+  const [calendarMonth, setCalendarMonth] = useState<Date | null>(null);
   const update = <K extends keyof Form>(key: K, value: Form[K]) => setForm(prev => prev ? { ...prev, [key]: value } : prev);
   const choose = (title: string, value: string, options: Option[], onPick: (v: string) => void) => { setSearch(''); setPicker({ title, value, options, onPick }); };
   const Select = ({ label, value, options, onPick }: { label: string; value: string; options: Option[]; onPick: (v: string) => void }) => (
-    <View style={s.field}><Text style={s.label}>{label}</Text>
+    <View style={s.field}><Text allowFontScaling={false} style={s.label}>{label}</Text>
       <Pressable style={s.select} onPress={() => choose(label, value, options, onPick)}>
         <Text style={s.selectText}>{options.find(option => option.value === value)?.label ?? 'Selecione'}</Text>
         <Ionicons name="chevron-down-outline" size={18} color={C.gold} />
@@ -112,7 +132,7 @@ export default function EditarDespesa() {
         setForm({ name: expense.name, description: expense.description ?? '', value: String(expense.value),
           category: expense.category, categoryId: expense.categoryId ?? '', allocationType: expense.allocationType,
           status: expense.status, quantity: expense.quantity == null ? '' : String(expense.quantity),
-          inventoryId: expense.inventoryId ?? '', expenseDate: dateOnly(expense.expenseDate),
+          inventoryId: expense.inventoryId ?? '', expenseDate: toBrazilianDate(expense.expenseDate),
           products: (expense.products ?? []).map(item => ({ productId: item.productId, allocatedValue: String(item.allocatedValue) })) });
       } catch (e) { if (!controller.signal.aborted && !axios.isCancel(e)) setError(errorMessage(e)); }
       finally { if (!controller.signal.aborted) setLoading(false); }
@@ -182,8 +202,8 @@ export default function EditarDespesa() {
     if (editRegistration) {
       if (!form.name.trim()) return warn('Informe o nome da despesa.');
       if (!form.categoryId || !categories.some(item => item.id === form.categoryId)) return warn('Selecione uma categoria válida.');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(form.expenseDate) || Number.isNaN(new Date(`${form.expenseDate}T12:00:00`).getTime()))
-        return warn('Informe uma data válida no formato AAAA-MM-DD.');
+      if (!toIsoDate(form.expenseDate))
+        return warn('Informe uma data válida no formato DD/MM/AAAA.');
       if (form.category === STOCK_CATEGORY) {
         if (!form.inventoryId) return warn('Selecione um item do estoque.');
         if (!/^\d+$/.test(form.quantity) || Number(form.quantity) <= 0) return warn('Informe uma quantidade válida para o estoque.');
@@ -202,7 +222,7 @@ export default function EditarDespesa() {
         name: form.name.trim(), description: form.description.trim() || null, value: newTotal,
         category: form.category, categoryId: form.categoryId, allocationType: form.allocationType,
         quantity: form.category === STOCK_CATEGORY ? Number(form.quantity) : null,
-        inventoryId: form.category === STOCK_CATEGORY ? form.inventoryId : null, expenseDate: form.expenseDate,
+        inventoryId: form.category === STOCK_CATEGORY ? form.inventoryId : null, expenseDate: toIsoDate(form.expenseDate)!,
         products: form.allocationType === 'GENERAL' ? [] : form.products.map(p => ({ productId: p.productId, allocatedValue: money(p.allocatedValue) })),
       };
       for (const [key, value] of Object.entries(registration)) {
@@ -261,7 +281,24 @@ export default function EditarDespesa() {
             </>}
             <Field label="Descrição" value={form.description} onChange={v => update('description', v)} multiline />
           </Section>
-          <Section title="Data"><Field label="Data da despesa (AAAA-MM-DD)" value={form.expenseDate} onChange={v => update('expenseDate', v)} placeholder="2026-11-23" /></Section>
+          <Section title="Data">
+             <View style={s.field}>
+               <Text allowFontScaling={false} style={s.label}>Data da despesa</Text>
+               <View style={s.dateRow}>
+                 <TextInput style={[s.input, s.dateInput]} value={form.expenseDate}
+                   onChangeText={v => update('expenseDate', maskBrazilianDate(v))}
+                   placeholder="DD/MM/AAAA" placeholderTextColor="#a8a29e" keyboardType="number-pad" maxLength={10} />
+                 <Pressable accessibilityRole="button" accessibilityLabel="Selecionar data da despesa"
+                   style={s.calendarButton} onPress={() => {
+                     const iso = toIsoDate(form.expenseDate);
+                     const date = iso ? new Date(`${iso}T12:00:00`) : new Date();
+                     setCalendarMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+                   }}>
+                   <Ionicons name="calendar-outline" size={22} color={C.gold} />
+                 </Pressable>
+               </View>
+             </View>
+           </Section>
           <Section title="Alocação">
             <Select label="Tipo" value={form.allocationType} options={ALLOCATIONS} onPick={v => changeAllocation(v as Allocation)} />
             {form.allocationType === 'CATEGORY_PRODUCTS' && <Select label="Categoria dos produtos" value={productCategory} options={PRODUCT_CATEGORIES} onPick={v => { setProductCategory(v); update('products', form.products.map(p => ({ ...p, productId: '' }))); }} />}
@@ -282,15 +319,45 @@ export default function EditarDespesa() {
               : <View style={s.stat}><Text style={s.label}>Valor total da despesa</Text><Text style={s.statValue}>{currency(Number.isFinite(total) ? total : 0)}</Text></View>}
           </Section>
         </>}
-        <Button label={saving ? 'Salvando...' : 'Salvar alterações'} icon="save-outline" disabled={saving || cancelled} onPress={() => void save()} />
+        <Button label={saving ? 'Salvando' : 'Salvar alterações'} icon="save-outline" disabled={saving || cancelled} onPress={() => void save()} />
         <Button label="Cancelar" secondary onPress={() => router.back()} />
       </ScrollView>
     </KeyboardAvoidingView>
+    <Modal visible={calendarMonth !== null} transparent animationType="fade" onRequestClose={() => setCalendarMonth(null)}>
+      <View style={s.overlay}>
+        <View style={s.calendarCard}>
+          <View style={s.calendarHeader}>
+            <Pressable accessibilityLabel="Mês anterior" style={s.calendarNav} onPress={() => setCalendarMonth(m => m ? new Date(m.getFullYear(), m.getMonth() - 1, 1) : null)}>
+              <Ionicons name="chevron-back" size={23} color={C.gold} />
+            </Pressable>
+            <Text allowFontScaling={false} style={s.calendarTitle}>{calendarMonth ? `${MONTHS[calendarMonth.getMonth()]} de ${calendarMonth.getFullYear()}` : ''}</Text>
+            <Pressable accessibilityLabel="Próximo mês" style={s.calendarNav} onPress={() => setCalendarMonth(m => m ? new Date(m.getFullYear(), m.getMonth() + 1, 1) : null)}>
+              <Ionicons name="chevron-forward" size={23} color={C.gold} />
+            </Pressable>
+          </View>
+          <View style={s.calendarGrid}>
+            {WEEKDAYS.map((day, index) => <View key={`wd-${index}`} style={s.calendarCell}><Text style={s.calendarWeekday}>{day}</Text></View>)}
+            {calendarMonth && [
+              ...Array.from({ length: new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay() }, () => null),
+              ...Array.from({ length: new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate() }, (_, index) => index + 1),
+            ].map((day, index) => <View key={`day-${index}`} style={s.calendarCell}>
+              {day !== null && <Pressable style={s.calendarDay} onPress={() => {
+                update('expenseDate', brFromDate(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), day)));
+                setCalendarMonth(null);
+              }}><Text allowFontScaling={false} style={s.calendarDayText}>{day}</Text></Pressable>}
+            </View>)}
+          </View>
+          <Pressable style={s.calendarClose} onPress={() => setCalendarMonth(null)}>
+            <Text allowFontScaling={false} style={s.calendarCloseText}>Fechar</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
     <Modal visible={picker != null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
       <View style={s.overlay}><Pressable style={StyleSheet.absoluteFill} onPress={() => setPicker(null)} />
         <View style={s.pickerCard}>
           <Text style={s.sectionTitle}>{picker?.title}</Text>
-          <TextInput style={s.input} value={search} onChangeText={setSearch} placeholder="Buscar..." placeholderTextColor="#a8a29e" />
+          <TextInput style={s.input} value={search} onChangeText={setSearch} placeholder="Buscar" placeholderTextColor="#a8a29e" />
           <ScrollView style={{ maxHeight: 380 }} keyboardShouldPersistTaps="handled">
             {filteredOptions.length === 0 && <Text style={s.muted}>Nenhuma opção encontrada.</Text>}
             {filteredOptions.map(option => <Pressable key={option.value} style={s.option} onPress={() => { picker?.onPick(option.value); setPicker(null); }}>
@@ -309,18 +376,32 @@ const s = StyleSheet.create({
   back: { flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 8 }, backText: { fontSize: 14, color: C.gold, fontWeight: '600' },
   title: { fontSize: 29, fontFamily: 'serif', color: C.dark, marginBottom: 4 },
   section: { backgroundColor: C.white, borderRadius: 17, padding: 18, borderWidth: 1, borderColor: C.border, gap: 13 },
-  sectionTitle: { fontSize: 17, fontWeight: '700', color: C.dark, marginBottom: 5 },
-  field: { gap: 7 }, label: { color: '#51473d', fontSize: 13, fontWeight: '600' },
+  sectionTitle: { fontSize: 17, lineHeight: 27, fontWeight: '700', color: C.dark, marginBottom: 5, includeFontPadding: true, flexShrink: 0 },
+  field: { gap: 7, minWidth: 0 }, label: { color: '#51473d', fontSize: 13, lineHeight: 22, fontWeight: '600', includeFontPadding: true, alignSelf: 'stretch', flexShrink: 0 },
   input: { borderWidth: 1, borderColor: C.border, borderRadius: 11, minHeight: 46, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: C.white, color: C.dark, fontSize: 14 },
   select: { borderWidth: 1, borderColor: C.border, borderRadius: 11, padding: 13, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  selectText: { color: C.dark, fontSize: 14, flexShrink: 1 },
-  button: { minHeight: 47, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', gap: 8, flex: 1 },
+  selectText: { color: C.dark, fontSize: 14, lineHeight: 23, flex: 1, minWidth: 0, includeFontPadding: true },
+  button: { minHeight: 47, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', gap: 8, alignSelf: 'stretch', flexShrink: 0 },
   primary: { backgroundColor: C.gold }, secondary: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border },
-  buttonText: { color: C.white, fontSize: 14, fontWeight: '700' },
+  buttonText: { color: C.white, fontSize: 14, lineHeight: 23, fontWeight: '700', includeFontPadding: true, flexShrink: 0, paddingRight: 4 },
   stat: { borderRadius: 12, backgroundColor: C.light, padding: 15, gap: 8 }, statValue: { fontSize: 23, fontWeight: '700', color: C.dark },
-  summaryRow: { flexDirection: 'row', gap: 10 }, summary: { flex: 1, padding: 12, backgroundColor: C.bg, borderRadius: 12, gap: 8 },
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, summary: { flex: 1, padding: 12, backgroundColor: C.bg, borderRadius: 12, gap: 8 },
   statSmall: { fontSize: 17, color: C.dark, fontWeight: '700' }, muted: { fontSize: 13, color: C.muted }, hint: { fontSize: 12, color: C.muted, lineHeight: 19 }, error: { fontSize: 13, color: C.red },
   productCard: { backgroundColor: C.bg, borderRadius: 12, padding: 13, gap: 12 },
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 20 }, pickerCard: { borderRadius: 18, backgroundColor: C.white, padding: 19, gap: 13, maxHeight: '85%' },
   option: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  dateInput: { flex: 1, minWidth: 0 },
+  calendarButton: { height: 48, width: 50, borderWidth: 1, borderColor: C.border, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
+  calendarCard: { width: '100%', maxWidth: 380, alignSelf: 'center', backgroundColor: C.white, borderRadius: 17, padding: 15 },
+  calendarHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 14 },
+  calendarNav: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
+  calendarTitle: { flex: 1, textAlign: 'center', color: C.dark, fontSize: 15, lineHeight: 25, fontWeight: '700' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calendarCell: { width: '14.285714%', height: 43, alignItems: 'center', justifyContent: 'center' },
+  calendarWeekday: { color: C.muted, fontSize: 12, fontWeight: '700' },
+  calendarDay: { width: 37, height: 37, justifyContent: 'center', alignItems: 'center' },
+  calendarDayText: { color: C.dark, width: 34, textAlign: 'center', fontSize: 14, lineHeight: 24, includeFontPadding: true },
+  calendarClose: { alignSelf: 'flex-end', paddingHorizontal: 15, paddingVertical: 12, marginTop: 8 },
+  calendarCloseText: { minWidth: 70, color: C.gold, fontSize: 14, fontWeight: '700', lineHeight: 23, textAlign: 'center' },
 });
