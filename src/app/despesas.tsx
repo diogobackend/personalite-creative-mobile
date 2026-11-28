@@ -27,7 +27,7 @@ type Category = { id: string; name: string; type: string };
 type ProductSummary = { id: string; category?: string | { name?: string; label?: string } | null };
 type Filters = {
   name: string; description: string; value: string; minValue: string; maxValue: string;
-  category: string; allocationType: string; status: string; productId: string;
+  category: string; allocationType: string; status: string;
   quantity: string; minQuantity: string; maxQuantity: string;
   expenseDate: string; expenseDateFrom: string; expenseDateTo: string;
   createdAt: string; createdFrom: string; createdTo: string;
@@ -35,10 +35,11 @@ type Filters = {
 };
 type Option = { value: string; label: string };
 type PickerState = { title: string; value: string; options: Option[]; onPick: (value: string) => void } | null;
+type CalendarState = { key: keyof Filters; month: Date } | null;
 const C = { bg: '#f8f6f2', white: '#fff', ink: '#342d27', muted: '#766d63', gold: '#a98a58', border: '#e8e0d4', menu: '#39342f' };
 const EMPTY: Filters = {
   name: '', description: '', value: '', minValue: '', maxValue: '', category: '',
-  allocationType: '', status: '', productId: '', quantity: '', minQuantity: '', maxQuantity: '',
+  allocationType: '', status: '', quantity: '', minQuantity: '', maxQuantity: '',
   expenseDate: '', expenseDateFrom: '', expenseDateTo: '', createdAt: '', createdFrom: '',
   createdTo: '', updatedFrom: '', updatedTo: '',
 };
@@ -62,7 +63,6 @@ const SORT: Option[] = [
 const ADVANCED: { key: keyof Filters; label: string; placeholder: string; numeric?: boolean }[] = [
   { key: 'description', label: 'Descrição', placeholder: 'Buscar pela descrição' },
   { key: 'value', label: 'Valor exato (R$)', placeholder: '0.00', numeric: true },
-  { key: 'productId', label: 'ID do produto', placeholder: 'Identificador do produto' },
   { key: 'quantity', label: 'Quantidade exata', placeholder: 'Quantidade', numeric: true },
   { key: 'minQuantity', label: 'Quantidade mínima', placeholder: 'Mínima', numeric: true },
   { key: 'maxQuantity', label: 'Quantidade máxima', placeholder: 'Máxima', numeric: true },
@@ -84,6 +84,30 @@ const MENU: { label: string; icon: IconName; route?: string }[] = [
   { label: 'Despesas', icon: 'wallet-outline', route: '/despesas' },
   { label: 'Relatórios', icon: 'stats-chart-outline', route: '/relatorios' },
 ];
+const DATE_FIELDS: (keyof Filters)[] = ['expenseDate', 'expenseDateFrom', 'expenseDateTo', 'createdAt', 'createdFrom', 'createdTo', 'updatedFrom', 'updatedTo'];
+const DATE_TIME_FIELDS: (keyof Filters)[] = ['createdFrom', 'createdTo', 'updatedFrom', 'updatedTo'];
+const MONTH_NAMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const maskBrazilianDate = (value: string, withTime = false) => {
+  const digits = value.replace(/\D/g, '').slice(0, withTime ? 12 : 8);
+  const date = digits.slice(0, 2) + (digits.length > 2 ? '/' + digits.slice(2, 4) : '') + (digits.length > 4 ? '/' + digits.slice(4, 8) : '');
+  return withTime && digits.length > 8 ? date + ' ' + digits.slice(8, 10) + (digits.length > 10 ? ':' + digits.slice(10, 12) : '') : date;
+};
+function toApiDate(value: string, withTime = false): string | null {
+  const match = value.match(/^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?$/);
+  if (!match || (withTime && !match[4]) || (!withTime && Boolean(match[4]))) return null;
+  const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
+  const hour = Number(match[4] ?? 0), minute = Number(match[5] ?? 0);
+  const date = new Date(year, month - 1, day, hour, minute);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day || date.getHours() !== hour || date.getMinutes() !== minute) return null;
+  const iso = `${String(year).padStart(4, '0')}-${match[2]}-${match[1]}`;
+  return withTime ? `${iso}T${match[4]}:${match[5]}` : iso;
+}
+const dateFromBr = (value: string) => {
+  const iso = toApiDate(value.slice(0, 10));
+  return iso ? new Date(`${iso}T12:00:00`) : new Date();
+};
+const fromDate = (date: Date) => `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
 const money = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 const dateLabel = (value: string | null | undefined) => {
   if (!value) return '—';
@@ -111,18 +135,21 @@ function buildParams(filters: Filters, page: number, size: number, sortBy: strin
   (Object.entries(filters) as [keyof Filters, string][]).forEach(([key, raw]) => {
     const value = raw.trim();
     if (!value) return;
-    if (['createdFrom', 'createdTo', 'updatedFrom', 'updatedTo'].includes(key)) {
-      const parsed = new Date(value);
-      if (!Number.isNaN(parsed.getTime())) params[key] = parsed.toISOString();
+    if (DATE_FIELDS.includes(key)) {
+      const apiDate = toApiDate(value, DATE_TIME_FIELDS.includes(key));
+      if (!apiDate) return;
+      if (DATE_TIME_FIELDS.includes(key)) params[key] = new Date(apiDate).toISOString();
+      else params[key] = apiDate;
     } else params[key] = value;
   });
   return params;
 }
+
 function Field({ title, value, onChange, placeholder, numeric = false }: {
   title: string; value: string; onChange: (value: string) => void; placeholder?: string; numeric?: boolean;
 }) {
   return <View style={s.field}>
-    <Text style={s.fieldLabel}>{title}</Text>
+    <Text allowFontScaling={false} style={s.fieldLabel}>{title}</Text>
     <TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder}
       placeholderTextColor="#a8a29e" autoCapitalize="none" keyboardType={numeric ? 'decimal-pad' : 'default'} />
   </View>;
@@ -133,7 +160,7 @@ function Button({ title, icon, onPress, secondary = false, disabled = false }: {
   return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button"
     style={[s.button, secondary ? s.buttonSecondary : s.buttonPrimary, disabled && s.disabled]}>
     {icon && <Ionicons name={icon} size={18} color={secondary ? C.gold : '#fff'} />}
-    <Text style={[s.buttonLabel, secondary ? s.buttonLabelSecondary : s.buttonLabelPrimary]}>{title}</Text>
+    <Text allowFontScaling={false} style={[s.buttonLabel, { minWidth: Math.ceil(title.length * 8.5) + 14 }, secondary ? s.buttonLabelSecondary : s.buttonLabelPrimary]}>{title}</Text>
   </Pressable>;
 }
 function Summary({ label, value, icon }: { label: string; value: number; icon: IconName }) {
@@ -164,6 +191,25 @@ export default function DespesasScreen() {
   const [reload, setReload] = useState(0);
   const [picker, setPicker] = useState<PickerState>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [calendar, setCalendar] = useState<CalendarState>(null);
+  const calendarDays = useMemo(() => {
+    if (!calendar) return [] as (number | null)[];
+    const year = calendar.month.getFullYear(), month = calendar.month.getMonth();
+    return [...Array.from({ length: new Date(year, month, 1).getDay() }, () => null), ...Array.from({ length: new Date(year, month + 1, 0).getDate() }, (_, index) => index + 1)];
+  }, [calendar]);
+  const openCalendar = (key: keyof Filters) => setCalendar({ key, month: new Date(dateFromBr(draft[key]).getFullYear(), dateFromBr(draft[key]).getMonth(), 1) });
+  const shiftCalendar = (months: number) => setCalendar(previous => previous ? { ...previous, month: new Date(previous.month.getFullYear(), previous.month.getMonth() + months, 1) } : null);
+  const dateField = (title: string, key: keyof Filters) => <View style={s.field}>
+    <Text allowFontScaling={false} style={s.fieldLabel}>{title}</Text>
+    <View style={s.dateRow}>
+      <TextInput style={[s.input, s.dateInput]} value={draft[key]} onChangeText={value => update(key, maskBrazilianDate(value, DATE_TIME_FIELDS.includes(key)))}
+        placeholder={DATE_TIME_FIELDS.includes(key) ? 'DD/MM/AAAA HH:mm' : 'DD/MM/AAAA'} placeholderTextColor="#a8a29e" keyboardType="number-pad"
+        maxLength={DATE_TIME_FIELDS.includes(key) ? 16 : 10}/>
+      <Pressable style={s.calendarButton} onPress={() => openCalendar(key)} accessibilityRole="button" accessibilityLabel={`Selecionar data de ${title}`}>
+        <Ionicons name="calendar-outline" size={23} color={C.gold}/>
+      </Pressable>
+    </View>
+  </View>;
   const update = (key: keyof Filters, value: string) => setDraft(previous => ({ ...previous, [key]: value }));
   const activeCount = useMemo(() => Object.values(applied).filter(value => value.trim()).length, [applied]);
   const total = result?.totalElements ?? 0;
@@ -175,7 +221,7 @@ export default function DespesasScreen() {
     setPicker({ title, value, options, onPick });
   const selectField = (title: string, value: string, options: Option[], onPick: (value: string) => void) =>
     <View style={s.field}>
-      <Text style={s.fieldLabel}>{title}</Text>
+      <Text allowFontScaling={false} style={s.fieldLabel}>{title}</Text>
       <Pressable style={s.select} onPress={() => openPicker(title, value, options, onPick)}>
         <Text style={s.selectText}>{options.find(option => option.value === value)?.label ?? 'Selecionar'}</Text>
         <Ionicons name="chevron-down-outline" size={18} color={C.gold}/>
@@ -273,7 +319,15 @@ export default function DespesasScreen() {
     })();
     return () => controller.abort();
   }, [reload]);
-  const apply = () => { setPage(0); setApplied({ ...draft }); };
+  const apply = () => {
+    for (const key of DATE_FIELDS) {
+      if (draft[key].trim() && !toApiDate(draft[key].trim(), DATE_TIME_FIELDS.includes(key))) {
+        Alert.alert('Data inválida', `Confira o campo de data. Use ${DATE_TIME_FIELDS.includes(key) ? 'DD/MM/AAAA HH:mm' : 'DD/MM/AAAA'}.`);
+        return;
+      }
+    }
+    setPage(0); setApplied({ ...draft });
+  };
   const clear = () => { setDraft({ ...EMPTY }); setApplied({ ...EMPTY }); setPage(0); };
   const navigate = (label: string, route?: string) => {
     setMenuOpen(false);
@@ -293,11 +347,11 @@ export default function DespesasScreen() {
       <View style={s.expenseTop}>
         <View style={s.expenseTitleBlock}>
           <Text style={s.expenseId}>#{item.id.slice(0, 5).toUpperCase()}</Text>
-          <Text style={s.expenseName}>{item.name}</Text>
+          <Text allowFontScaling={false} numberOfLines={2} ellipsizeMode="tail" style={s.expenseName}>{item.name}</Text>
         </View>
         <View style={[s.statusBadge,
           item.status === 'PAID' ? s.paid : item.status === 'CANCELLED' ? s.cancelled : item.status === 'PARTIALLY_PAID' ? s.partial : s.pending]}>
-          <Text style={s.statusText}>{statusName(item.status)}</Text>
+          <Text allowFontScaling={false} style={s.statusText}>{statusName(item.status)}</Text>
         </View>
       </View>
       <View style={s.infoRow}><Text style={s.infoLabel}>Categoria</Text><Text style={s.infoValue}>{item.category}</Text></View>
@@ -331,7 +385,6 @@ export default function DespesasScreen() {
             </Pressable>
           </View>
           <View style={s.headingRow}>
-            <Text style={s.heading}>Gestão de despesas</Text>
             <Button title="Cadastrar despesa" icon="add" onPress={() => router.push('/despesas/nova' as never)}/>
           </View>
           <View style={s.metrics}>
@@ -343,8 +396,8 @@ export default function DespesasScreen() {
           </View>
           <Section title="Buscar despesas">
             <Field title="Nome" value={draft.name} onChange={v => update('name', v)} placeholder="Buscar despesa"/>
-            <Field title="Despesa a partir de (AAAA-MM-DD)" value={draft.expenseDateFrom} onChange={v => update('expenseDateFrom', v)} placeholder="2026-11-01"/>
-            <Field title="Despesa até (AAAA-MM-DD)" value={draft.expenseDateTo} onChange={v => update('expenseDateTo', v)} placeholder="2026-11-30"/>
+            {dateField('Despesa a partir de', 'expenseDateFrom')}
+            {dateField('Despesa até', 'expenseDateTo')}
             <View style={s.twoColumns}>
               <View style={s.column}><Field title="Valor mínimo" value={draft.minValue} onChange={v => update('minValue', v)} placeholder="0.00" numeric /></View>
               <View style={s.column}><Field title="Valor máximo" value={draft.maxValue} onChange={v => update('maxValue', v)} placeholder="0.00" numeric /></View>
@@ -359,8 +412,9 @@ export default function DespesasScreen() {
                 [{ value: '', label: 'Todas as categorias' }, ...categories.map(c => ({ value: c.name, label: c.name }))], v => update('category', v))}
               {selectField('Status', draft.status, STATUSES, v => update('status', v))}
               {selectField('Tipo de alocação', draft.allocationType, ALLOCATIONS, v => update('allocationType', v))}
-              {ADVANCED.map(field => <Field key={field.key} title={field.label} value={draft[field.key]}
-                onChange={v => update(field.key, v)} placeholder={field.placeholder} numeric={field.numeric}/>)}
+              {ADVANCED.map(field => <View key={field.key}>{DATE_FIELDS.includes(field.key)
+                ? dateField(field.label, field.key)
+                : <Field title={field.label} value={draft[field.key]} onChange={v => update(field.key, v)} placeholder={field.placeholder} numeric={field.numeric}/>}</View>)}
               <View style={s.actions}><Button title="Limpar filtros" icon="close-outline" secondary onPress={clear}/><Button title="Aplicar filtros" icon="search-outline" onPress={apply}/></View>
             </View>}
           </Section>
@@ -383,12 +437,37 @@ export default function DespesasScreen() {
             <Text style={s.pageLabel}>Página {totalPages === 0 ? 0 : currentPage + 1} de {totalPages}</Text>
             <View style={s.actions}>
               <Button title="Anterior" icon="chevron-back-outline" secondary disabled={page === 0} onPress={() => setPage(p => Math.max(0, p - 1))}/>
-              <Button title="Próxima" icon="chevron-forward-outline" secondary disabled={totalPages === 0 || page >= totalPages - 1} onPress={() => setPage(p => p + 1)}/>
+              <Button title="Próximo" icon="chevron-forward-outline" secondary disabled={totalPages === 0 || page >= totalPages - 1} onPress={() => setPage(p => p + 1)}/>
             </View>
           </View>
         ) : undefined}
       />
     </KeyboardAvoidingView>
+    <Modal visible={calendar !== null} transparent animationType="fade" onRequestClose={() => setCalendar(null)}>
+      <View style={s.calendarOverlay}>
+        <View style={s.calendarCard}>
+          <View style={s.calendarHeader}>
+            <Pressable onPress={() => shiftCalendar(-12)} style={s.calendarNav} accessibilityLabel="Ano anterior"><Ionicons name="play-back-outline" size={20} color={C.gold}/></Pressable>
+            <Pressable onPress={() => shiftCalendar(-1)} style={s.calendarNav} accessibilityLabel="Mês anterior"><Ionicons name="chevron-back" size={22} color={C.gold}/></Pressable>
+            <Text allowFontScaling={false} style={s.calendarTitle}>{calendar ? `${MONTH_NAMES[calendar.month.getMonth()]} de ${calendar.month.getFullYear()}` : ''}</Text>
+            <Pressable onPress={() => shiftCalendar(1)} style={s.calendarNav} accessibilityLabel="Próximo mês"><Ionicons name="chevron-forward" size={22} color={C.gold}/></Pressable>
+            <Pressable onPress={() => shiftCalendar(12)} style={s.calendarNav} accessibilityLabel="Próximo ano"><Ionicons name="play-forward-outline" size={20} color={C.gold}/></Pressable>
+          </View>
+          <View style={s.calendarGrid}>
+            {WEEKDAYS.map((day, index) => <View key={`weekday-${index}`} style={s.calendarCell}><Text style={s.calendarWeekday}>{day}</Text></View>)}
+            {calendarDays.map((day, index) => <View key={`day-${index}`} style={s.calendarCell}>{day !== null && calendar && <Pressable style={s.calendarDay}
+              onPress={() => {
+                const chosen = fromDate(new Date(calendar.month.getFullYear(), calendar.month.getMonth(), day));
+                const current = draft[calendar.key];
+                const time = DATE_TIME_FIELDS.includes(calendar.key) ? (current.match(/ (\d{2}:\d{2})$/)?.[1] ?? '00:00') : '';
+                update(calendar.key, time ? `${chosen} ${time}` : chosen);
+                setCalendar(null);
+              }} accessibilityLabel={`Selecionar dia ${day}`}><Text allowFontScaling={false} style={s.calendarDayText}>{day}</Text></Pressable>}</View>)}
+          </View>
+          <Pressable onPress={() => setCalendar(null)} style={s.calendarClose}><Text allowFontScaling={false} style={s.calendarCloseText}>Fechar</Text></Pressable>
+        </View>
+      </View>
+    </Modal>
     <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
       <View style={s.modalOverlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={() => setPicker(null)}/>
@@ -428,6 +507,21 @@ export default function DespesasScreen() {
   </SafeAreaView>;
 }
 const s = StyleSheet.create({
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  dateInput: { flex: 1, minWidth: 0 },
+  calendarButton: { height: 48, width: 50, borderWidth: 1, borderColor: C.border, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
+  calendarOverlay: { flex: 1, backgroundColor: '#0009', justifyContent: 'center', padding: 18 },
+  calendarCard: { backgroundColor: C.white, borderRadius: 17, padding: 14, width: '100%', maxWidth: 380, alignSelf: 'center' },
+  calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13, gap: 2 },
+  calendarNav: { width: 31, height: 40, alignItems: 'center', justifyContent: 'center' },
+  calendarTitle: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 22, color: C.ink, fontWeight: '700', textAlign: 'center', textTransform: 'capitalize' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calendarCell: { width: '14.285714%', height: 42, alignItems: 'center', justifyContent: 'center' },
+  calendarWeekday: { color: C.muted, fontSize: 12, fontWeight: '700' },
+  calendarDay: { width: 37, height: 37, justifyContent: 'center', alignItems: 'center' },
+  calendarDayText: { width: 33, fontSize: 13, lineHeight: 22, color: C.ink, textAlign: 'center', includeFontPadding: true },
+  calendarClose: { alignSelf: 'flex-end', paddingVertical: 10, paddingHorizontal: 14, marginTop: 10 },
+  calendarCloseText: { color: C.gold, minWidth: 76, paddingRight: 8, textAlign: 'center', fontSize: 14, fontWeight: '700' },
   flex: { flex: 1 }, safe: { flex: 1, backgroundColor: C.bg },
   content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 40, flexGrow: 1 },
   topbar: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 13, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, minHeight: 60, marginBottom: 19 },
@@ -445,14 +539,14 @@ const s = StyleSheet.create({
   subTitle: { fontSize: 15, lineHeight: 25, fontWeight: '700', color: C.ink, marginBottom: 12 },
   helper: { color: C.muted, fontSize: 12, lineHeight: 21, marginBottom: 8, includeFontPadding: true },
   field: { marginBottom: 13, minWidth: 0 },
-  fieldLabel: { color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '600', marginBottom: 7, includeFontPadding: true },
+  fieldLabel: { width: '100%', alignSelf: 'stretch', flexShrink: 0, color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '600', marginBottom: 7, includeFontPadding: true },
   input: { minHeight: 48, borderWidth: 1, borderColor: C.border, borderRadius: 11, color: C.ink, paddingHorizontal: 13, paddingVertical: 9, fontSize: 14, includeFontPadding: true },
   twoColumns: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   column: { flex: 1, minWidth: 0 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, marginTop: 9 },
-  button: { minHeight: 45, paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 11 },
+  button: { minHeight: 45, paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 11, flexShrink: 0 },
   buttonPrimary: { backgroundColor: C.gold }, buttonSecondary: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border },
-  buttonLabel: { fontSize: 13, lineHeight: 22, fontWeight: '700', includeFontPadding: true },
+  buttonLabel: { fontSize: 13, lineHeight: 22, fontWeight: '700', includeFontPadding: true, paddingRight: 7, flexShrink: 0, textAlign: 'center' },
   buttonLabelPrimary: { color: '#fff' }, buttonLabelSecondary: { color: '#80623d' }, disabled: { opacity: 0.4 },
   advanced: { borderTopWidth: 1, borderTopColor: C.border, paddingTop: 16, marginTop: 17 },
   select: { borderRadius: 11, borderWidth: 1, borderColor: C.border, minHeight: 49, paddingHorizontal: 13, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 9 },
@@ -462,15 +556,15 @@ const s = StyleSheet.create({
   errorText: { fontSize: 13, lineHeight: 22, color: '#b91c1c', textAlign: 'center' },
   expenseCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 16, marginBottom: 12, gap: 8 },
   expenseAlt: { backgroundColor: '#eee9e2' },
-  expenseTop: { gap: 8 }, expenseTitleBlock: { gap: 4 },
+  expenseTop: { gap: 8, alignItems: 'stretch' }, expenseTitleBlock: { gap: 4, minWidth: 0, width: '100%' },
   expenseId: { fontSize: 11, lineHeight: 19, color: C.gold, fontWeight: '700' },
-  expenseName: { fontSize: 17, lineHeight: 29, fontWeight: '700', color: C.ink, includeFontPadding: true },
-  statusBadge: { alignSelf: 'flex-start', borderRadius: 10, paddingVertical: 6, paddingHorizontal: 10 },
-  statusText: { fontSize: 12, lineHeight: 21, color: C.ink, fontWeight: '700', includeFontPadding: true },
+  expenseName: { fontSize: 17, lineHeight: 27, fontWeight: '700', color: C.ink, includeFontPadding: true, width: '100%', minWidth: 0, paddingRight: 6 },
+  statusBadge: { alignSelf: 'flex-start', flexShrink: 0, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 12 },
+  statusText: { fontSize: 12, lineHeight: 21, color: C.ink, fontWeight: '700', includeFontPadding: true, paddingRight: 12, flexShrink: 0 },
   paid: { backgroundColor: '#d1fae5' }, pending: { backgroundColor: '#fef3c7' },
   partial: { backgroundColor: '#dbeafe' }, cancelled: { backgroundColor: '#fee2e2' },
-  infoRow: { gap: 4 }, infoLabel: { color: C.muted, fontSize: 12, lineHeight: 20 },
-  infoValue: { color: C.ink, fontSize: 14, lineHeight: 23, fontWeight: '600', includeFontPadding: true },
+  infoRow: { gap: 4, minWidth: 0 }, infoLabel: { color: C.muted, fontSize: 12, lineHeight: 20, paddingRight: 6 },
+  infoValue: { color: C.ink, fontSize: 14, lineHeight: 23, fontWeight: '600', includeFontPadding: true, flexShrink: 1, paddingRight: 6 },
   expenseValue: { color: C.ink, fontSize: 19, lineHeight: 31, fontWeight: '700', includeFontPadding: true },
   expenseActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, marginTop: 8 },
   pagination: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 16, marginTop: 5, gap: 9 },

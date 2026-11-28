@@ -127,7 +127,7 @@ function Field({ label, value, onChange, placeholder, numeric = false }: {
   placeholder?: string; numeric?: boolean;
 }) {
   return <View style={styles.field}>
-    <Text style={styles.fieldLabel}>{label}</Text>
+    <Text allowFontScaling={false} style={[styles.fieldLabel, { minWidth: Math.ceil(label.length * 9) + 24 }]}>{label}</Text>
     <TextInput style={styles.input} value={value} onChangeText={onChange}
       placeholder={placeholder} placeholderTextColor="#a8a29e"
       keyboardType={numeric ? 'number-pad' : 'default'} />
@@ -139,7 +139,7 @@ function Button({ label, icon, onPress, secondary = false, disabled = false }: {
   return <Pressable accessibilityRole="button" onPress={onPress} disabled={disabled}
     style={[styles.button, secondary ? styles.secondaryButton : styles.primaryButton, disabled && styles.disabled]}>
     {icon && <Ionicons name={icon} size={18} color={secondary ? C.gold : '#fff'} />}
-    <Text style={[styles.buttonText, secondary ? styles.secondaryButtonText : styles.primaryButtonText]}>{label}</Text>
+    <Text allowFontScaling={false} style={[styles.buttonText, { minWidth: Math.ceil(label.length * 8.5) + 19 }, secondary ? styles.secondaryButtonText : styles.primaryButtonText]}>{label}</Text>
   </Pressable>;
 }
 
@@ -221,7 +221,7 @@ export default function EstoqueScreen() {
   function selection(label: string, value: string, options: Option[], onPick: (value: string) => void, disabled = false) {
     const current = options.find(option => option.value === value)?.label ?? 'Selecionar';
     return <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text allowFontScaling={false} style={[styles.fieldLabel, { minWidth: Math.ceil(label.length * 9) + 24 }]}>{label}</Text>
       <Pressable disabled={disabled} onPress={() => pick(label, value, options, onPick)}
         style={[styles.select, disabled && styles.disabled]}>
         <Text style={styles.selectText}>{current}</Text>
@@ -245,21 +245,27 @@ export default function EstoqueScreen() {
     return <View style={[styles.itemCard, index % 2 === 1 && styles.alternateCard]}>
       <View style={styles.itemHeader}>
         <View style={styles.itemHeading}>
-          <Text style={styles.itemName}>{item.name}</Text>
-          {!!item.sku && <Text style={styles.sku}>SKU: {item.sku}</Text>}
+          <Text allowFontScaling={false} textBreakStrategy="simple" style={styles.itemName}>{item.name}</Text>
+          {!!item.sku && <Text allowFontScaling={false} textBreakStrategy="simple" style={styles.sku}>SKU: {item.sku}</Text>}
         </View>
-        {lowStock && <View style={styles.warning}><Text style={styles.warningText}>Estoque baixo</Text></View>}
+        {lowStock && <View style={styles.warning}><Text allowFontScaling={false} style={styles.warningText}>Estoque baixo</Text></View>}
       </View>
-      {!!item.description && <Text style={styles.description}>{item.description}</Text>}
+      {!!item.description && <Text allowFontScaling={false} textBreakStrategy="simple" style={styles.description}>{item.description}</Text>}
       <View style={styles.itemDetails}>
-        <View style={styles.detail}><Text style={styles.detailLabel}>Categoria</Text><Text style={styles.detailValue}>{item.category || '—'}</Text></View>
-        <View style={styles.detail}><Text style={styles.detailLabel}>Quantidade</Text><Text style={[styles.detailValue, lowStock && styles.lowQuantity]}>{item.quantity}</Text></View>
-        <View style={styles.detail}><Text style={styles.detailLabel}>Unidade</Text><Text style={styles.detailValue}>{unit}</Text></View>
-        <View style={styles.detail}><Text style={styles.detailLabel}>Cadastro</Text><Text style={styles.detailValue}>{formatDate(item.createdAt)}</Text></View>
+        <View style={styles.detail}><Text allowFontScaling={false} style={styles.detailLabel}>Categoria</Text><Text allowFontScaling={false} textBreakStrategy="simple" style={styles.detailValue}>{item.category || '—'}</Text></View>
+        <View style={styles.detail}><Text allowFontScaling={false} style={styles.detailLabel}>Quantidade</Text><Text allowFontScaling={false} style={[styles.detailValue, lowStock && styles.lowQuantity]}>{item.quantity}</Text></View>
+        <View style={styles.detail}><Text allowFontScaling={false} style={styles.detailLabel}>Unidade</Text><Text allowFontScaling={false} textBreakStrategy="simple" style={styles.detailValue}>{unit}</Text></View>
+        <View style={styles.detail}><Text allowFontScaling={false} style={styles.detailLabel}>Cadastro</Text><Text allowFontScaling={false} textBreakStrategy="simple" style={styles.detailValue}>{formatDate(item.createdAt)}</Text></View>
       </View>
       <View style={styles.itemActions}>
-        <Button secondary label="Visualizar" icon="eye-outline" onPress={() => router.push(`/estoque/${item.id}` as never)} />
-        <Button secondary label="Editar" icon="pencil-outline" onPress={() => router.push(`/estoque/${item.id}/editar` as never)} />
+        <Pressable accessibilityRole="button" onPress={() => router.push(`/estoque/${item.id}` as never)} style={styles.itemActionButton}>
+          <Ionicons name="eye-outline" size={18} color={C.gold} />
+          <Text allowFontScaling={false} style={styles.itemActionText}>Visualizar</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => router.push(`/estoque/${item.id}/editar` as never)} style={styles.itemActionButton}>
+          <Ionicons name="pencil-outline" size={18} color={C.gold} />
+          <Text allowFontScaling={false} style={styles.itemActionText}>Editar</Text>
+        </Pressable>
       </View>
     </View>;
   };
@@ -284,16 +290,21 @@ export default function EstoqueScreen() {
             <Button label="Cadastrar item" icon="add-outline" onPress={() => router.push('/estoque/novo' as never)} />
           </View>
           <View style={styles.panel}>
-            <Text style={styles.sectionTitle}>Buscar itens</Text>
             <Field label="Nome" value={draft.name} onChange={value => update('name', value)} placeholder="Buscar item pelo nome" />
             <Field label="SKU" value={draft.sku} onChange={value => update('sku', value)} placeholder="Ex.: GAR-AZUL-001" />
-            <View style={styles.actions}>
-              <Button label="Buscar" icon="search-outline" onPress={apply} />
-              <Button secondary label={`Filtros${appliedCount ? ` (${appliedCount})` : ''}`} icon="options-outline" onPress={() => setFiltersOpen(true)} />
+            <View style={styles.searchActions}>
+              <Pressable accessibilityRole="button" onPress={apply} style={[styles.button, styles.primaryButton, styles.searchActionButton]}>
+                <Ionicons name="search-outline" size={17} color="#fff" />
+                <Text allowFontScaling={false} style={[styles.buttonText, styles.primaryButtonText, styles.searchActionText]}>Buscar</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => setFiltersOpen(true)} style={[styles.button, styles.secondaryButton, styles.searchFilterButton]}>
+                <Ionicons name="options-outline" size={17} color={C.gold} />
+                <Text allowFontScaling={false} style={[styles.buttonText, styles.secondaryButtonText, styles.searchFilterText]}>Filtros avançados</Text>
+                {appliedCount > 0 && <Text allowFontScaling={false} style={[styles.buttonText, styles.secondaryButtonText, styles.searchCountText]}>({appliedCount})</Text>}
+              </Pressable>
             </View>
           </View>
           <View style={styles.panel}>
-            <Text style={styles.sectionTitle}>Itens cadastrados</Text>
             <Text style={styles.helper}>{loading ? 'Carregando estoque...' : `${total} ${total === 1 ? 'item encontrado' : 'itens encontrados'}`}{appliedCount ? ` · ${appliedCount} filtros aplicados` : ''}</Text>
             {selection('Ordenar por', sortBy, SORT, value => { setSortBy(value); setPage(0); }, skuActive)}
             <View style={styles.twoCol}>
@@ -314,7 +325,7 @@ export default function EstoqueScreen() {
               <Text style={styles.helper}>
                 Exibindo {first} a {last} de {total} resultados
               </Text>
-              <Text style={styles.pageCount}>
+              <Text allowFontScaling={false} style={styles.pageCount}>
                 Página {totalPages ? currentPage + 1 : 0} de {totalPages}
               </Text>
               <View style={styles.actions}>
@@ -327,7 +338,7 @@ export default function EstoqueScreen() {
                 />
                 <Button
                   secondary
-                  label="Próxima"
+                  label="Próximo"
                   icon="chevron-forward-outline"
                   disabled={skuActive || totalPages === 0 || page >= totalPages - 1}
                   onPress={() => setPage(value => value + 1)}
@@ -413,33 +424,41 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 13, lineHeight: 21, color: C.muted, marginBottom: 12, includeFontPadding: true },
   newRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 17 },
   panel: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16, marginBottom: 15 },
-  sectionTitle: { fontSize: 17, lineHeight: 27, fontWeight: '700', color: C.ink, marginBottom: 10, includeFontPadding: true },
+  sectionTitle: { fontSize: 17, lineHeight: 27, fontWeight: '700', color: C.ink, marginBottom: 10, includeFontPadding: true, paddingRight: 12 },
   helper: { fontSize: 12, lineHeight: 21, color: C.muted, includeFontPadding: true, marginBottom: 7 },
-  field: { marginBottom: 13, minWidth: 0 }, fieldLabel: { fontSize: 13, lineHeight: 23, fontWeight: '600', color: C.ink, includeFontPadding: true, marginBottom: 6 },
+  field: { marginBottom: 13, minWidth: 0 }, fieldLabel: { fontSize: 13, lineHeight: 23, fontWeight: '600', color: C.ink, includeFontPadding: true, marginBottom: 6, paddingRight: 12, alignSelf: 'flex-start', flexShrink: 0 },
   input: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 11, minHeight: 48, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: C.ink, includeFontPadding: true },
   select: { borderWidth: 1, borderColor: C.border, borderRadius: 11, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: '#fff' },
   selectText: { flex: 1, color: C.ink, fontSize: 13, lineHeight: 23, includeFontPadding: true },
   twoCol: { flexDirection: 'row', gap: 10 }, column: { flex: 1, minWidth: 0 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, justifyContent: 'flex-end', marginTop: 7 },
-  button: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 11 },
+  searchActions: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 7 },
+  searchActionButton: { width: 108, flexShrink: 0, paddingHorizontal: 5, gap: 4 },
+  searchFilterButton: { flex: 1, minWidth: 0, paddingHorizontal: 4, gap: 4 },
+  searchActionText: { fontSize: 12, lineHeight: 22, minWidth: 62, textAlign: 'center', flexShrink: 0, paddingRight: 4 },
+  searchFilterText: { fontSize: 11, lineHeight: 22, minWidth: 113, textAlign: 'center', flexShrink: 0, paddingRight: 6 },
+  searchCountText: { fontSize: 10, lineHeight: 22, flexShrink: 0 },
+  button: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 11, flexShrink: 0 },
   primaryButton: { backgroundColor: C.gold }, secondaryButton: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border },
-  buttonText: { fontWeight: '700', fontSize: 13, lineHeight: 22, includeFontPadding: true }, primaryButtonText: { color: '#fff' }, secondaryButtonText: { color: '#80623d' },
+  buttonText: { fontWeight: '700', fontSize: 13, lineHeight: 22, includeFontPadding: true, paddingRight: 9, flexShrink: 0, textAlign: 'center' }, primaryButtonText: { color: '#fff' }, secondaryButtonText: { color: '#80623d' },
   disabled: { opacity: 0.4 },
   itemCard: { borderWidth: 1, borderColor: C.border, backgroundColor: '#fff', borderRadius: 15, padding: 16, marginBottom: 12, gap: 9 },
   alternateCard: { backgroundColor: '#f0ece6' }, itemHeader: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: 9 },
   itemHeading: { flex: 1, minWidth: 0 }, itemName: { color: C.ink, fontWeight: '700', fontSize: 17, lineHeight: 27, includeFontPadding: true },
   sku: { color: '#927448', fontSize: 12, lineHeight: 21, marginTop: 3, fontWeight: '600', includeFontPadding: true },
-  warning: { alignSelf: 'flex-start', backgroundColor: '#fee2e2', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 5 }, warningText: { color: '#b91c1c', fontSize: 11, lineHeight: 19, fontWeight: '700' },
+  warning: { alignSelf: 'flex-start', backgroundColor: '#fee2e2', borderRadius: 9, paddingHorizontal: 9, paddingVertical: 5 }, warningText: { color: '#b91c1c', fontSize: 11, lineHeight: 19, fontWeight: '700', includeFontPadding: true, paddingRight: 7, minWidth: 80 },
   description: { fontSize: 12, lineHeight: 20, color: C.muted, includeFontPadding: true },
   itemDetails: { borderTopWidth: 1, borderTopColor: C.border, paddingTop: 12, flexDirection: 'row', flexWrap: 'wrap', rowGap: 12 },
-  detail: { width: '50%', paddingRight: 8 }, detailLabel: { fontSize: 11, lineHeight: 19, color: C.muted, includeFontPadding: true },
-  detailValue: { fontSize: 14, lineHeight: 23, color: C.ink, fontWeight: '700', includeFontPadding: true }, lowQuantity: { color: '#b91c1c' },
+  detail: { width: '50%', paddingRight: 8 }, detailLabel: { fontSize: 11, lineHeight: 19, color: C.muted, includeFontPadding: true, paddingRight: 8 },
+  detailValue: { fontSize: 14, lineHeight: 23, color: C.ink, fontWeight: '700', includeFontPadding: true, paddingRight: 8 }, lowQuantity: { color: '#b91c1c' },
   itemActions: { borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10, flexDirection: 'row', justifyContent: 'flex-end', gap: 9, flexWrap: 'wrap' },
+  itemActionButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: C.border, backgroundColor: C.white },
+  itemActionText: { fontSize: 13, lineHeight: 22, fontWeight: '700', color: '#80623d', includeFontPadding: true, paddingRight: 10, minWidth: 48 },
   feedback: { backgroundColor: '#fff', borderRadius: 14, padding: 23, marginBottom: 14, alignItems: 'center', gap: 8 }, error: { color: '#b91c1c', fontSize: 13, lineHeight: 22, textAlign: 'center' },
-  pagination: { paddingTop: 15, alignItems: 'center', gap: 9 }, pageCount: { color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '700' },
+  pagination: { paddingTop: 15, alignItems: 'center', gap: 9 }, pageCount: { color: C.ink, fontSize: 13, lineHeight: 22, fontWeight: '700', includeFontPadding: true, paddingHorizontal: 16, minWidth: 145, textAlign: 'center' },
   bottomOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#0008' }, filterSheet: { backgroundColor: C.background, height: '88%', borderTopLeftRadius: 21, borderTopRightRadius: 21, overflow: 'hidden' },
   modalTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderBottomColor: C.border, paddingHorizontal: 18, paddingVertical: 16 },
-  modalTitle: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700', flex: 1 },
+  modalTitle: { color: C.ink, fontSize: 18, lineHeight: 28, fontWeight: '700', flex: 1, paddingRight: 12, includeFontPadding: true },
   modalContent: { padding: 19, paddingBottom: 38 }, modalActions: { backgroundColor: '#fff', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, padding: 13, borderTopWidth: 1, borderTopColor: C.border },
   pickerOverlay: { flex: 1, justifyContent: 'center', padding: 20, backgroundColor: '#0008' },
   pickerCard: { backgroundColor: '#fff', borderRadius: 18, maxHeight: '80%', overflow: 'hidden' }, pickerScroll: { flexGrow: 0 },

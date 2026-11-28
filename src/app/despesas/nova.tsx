@@ -4,8 +4,8 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
-    ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../lib/api';
@@ -74,7 +74,7 @@ function Field({ label, value, onChange, placeholder, numeric = false, multiline
   placeholder?: string; numeric?: boolean; multiline?: boolean; required?: boolean;
 }) {
   return <View style={s.field}>
-    <Text style={s.label}>{label}{required && <Text style={{ color: C.red }}> *</Text>}</Text>
+    <Text allowFontScaling={false} style={[s.label, { minWidth: Math.ceil(label.length * 9) + (required ? 35 : 18) }]}>{label}{required && <Text style={{ color: C.red }}> *</Text>}</Text>
     <TextInput
       style={[s.input, multiline && s.multiline]} value={value} onChangeText={onChange}
       placeholder={placeholder} placeholderTextColor="#a8a29e"
@@ -85,7 +85,7 @@ function Field({ label, value, onChange, placeholder, numeric = false, multiline
 }
 function Section({ title, icon, children }: { title?: string; icon?: keyof typeof Ionicons.glyphMap; children: React.ReactNode }) {
   return <View style={s.section}>
-    {title && <View style={s.sectionHeading}>{icon && <Ionicons name={icon} color={C.gold} size={21} />}<Text style={s.sectionTitle}>{title}</Text></View>}
+    {title && <View style={s.sectionHeading}>{icon && <Ionicons name={icon} color={C.gold} size={21} />}<Text allowFontScaling={false} style={[s.sectionTitle, { minWidth: Math.ceil(title.length * 13) + 24 }]}>{title}</Text></View>}
     {children}
   </View>;
 }
@@ -94,7 +94,7 @@ function Button({ text, onPress, icon, secondary = false, disabled = false }: {
 }) {
   return <Pressable onPress={onPress} disabled={disabled} style={[s.button, secondary ? s.buttonSecondary : s.buttonPrimary, disabled && { opacity: 0.5 }]}>
     {icon && <Ionicons name={icon} size={17} color={secondary ? C.gold : C.white} />}
-    <Text style={[s.buttonText, secondary && { color: C.dark }]}>{text}</Text>
+    <Text allowFontScaling={false} style={[s.buttonText, { minWidth: Math.ceil(text.length * 9.2) + 18 }, secondary && { color: C.dark }]}>{text}</Text>
   </Pressable>;
 }
 
@@ -117,7 +117,7 @@ export default function NovaDespesaScreen() {
   };
   const select = (label: string, value: string, options: Option[], onPick: (v: string) => void, searchable = false, required = false) =>
     <View style={s.field}>
-      <Text style={s.label}>{label}{required && <Text style={{ color: C.red }}> *</Text>}</Text>
+      <Text allowFontScaling={false} style={[s.label, { minWidth: Math.ceil(label.length * 9) + (required ? 35 : 18) }]}>{label}{required && <Text style={{ color: C.red }}> *</Text>}</Text>
       <Pressable onPress={() => showPicker(label, value, options, onPick, searchable)} style={s.select}>
         <Text style={[s.selectText, !value && { color: '#a8a29e' }]}>
           {options.find(option => option.value === value)?.label ?? 'Selecione'}
@@ -253,7 +253,7 @@ export default function NovaDespesaScreen() {
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Pressable style={s.back} onPress={() => router.push('/despesas' as never)}>
-          <Ionicons name="arrow-back-outline" size={18} color={C.gold} /><Text style={s.backText}>Voltar para despesas</Text>
+          <Ionicons name="arrow-back-outline" size={18} color={C.gold} /><Text allowFontScaling={false} style={[s.backText, { minWidth: 175 }]}>Voltar para despesas</Text>
         </Pressable>
         <Text style={s.title}>Cadastrar despesa</Text>
         <Text style={s.subtitle}>Despesa ou entrada de estoque</Text>
@@ -276,11 +276,11 @@ export default function NovaDespesaScreen() {
         </Section>
 
         <Section title="Data" icon="calendar-outline">
-          <Text style={s.label}>A despesa foi de hoje?</Text>
+          <Text allowFontScaling={false} style={[s.label, { minWidth: 225 }]}>A despesa foi de hoje?</Text>
           <View style={s.row}>
             {([true, false] as const).map(isToday => <Pressable key={String(isToday)} style={[s.choice, form.isToday === isToday && s.choiceActive]} onPress={() => update('isToday', isToday)}>
               <Ionicons name={form.isToday === isToday ? 'radio-button-on' : 'radio-button-off'} size={20} color={C.gold} />
-              <Text style={s.choiceText}>{isToday ? 'Sim' : 'Não'}</Text>
+              <Text allowFontScaling={false} style={s.choiceText}>{isToday ? 'Sim' : 'Não'}</Text>
             </Pressable>)}
           </View>
           {!form.isToday && <Field label="Quando a despesa ocorreu? (AAAA-MM-DD)" required value={form.expenseDate} onChange={v => update('expenseDate', v)} placeholder="2026-11-23" />}
@@ -348,13 +348,13 @@ const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg }, flex: { flex: 1 },
   content: { paddingHorizontal: 17, paddingTop: 24, paddingBottom: 44 },
   back: { flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 14, alignSelf: 'flex-start' },
-  backText: { color: C.gold, fontSize: 13, lineHeight: 22, fontWeight: '700' },
+  backText: { color: C.gold, fontSize: 13, lineHeight: 22, fontWeight: '700', includeFontPadding: true, paddingRight: 8, flexShrink: 0 },
   title: { fontSize: 28, lineHeight: 40, color: C.dark, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
   subtitle: { fontSize: 13, lineHeight: 22, color: C.muted, marginBottom: 22 },
   section: { padding: 18, borderRadius: 16, backgroundColor: C.white, borderWidth: 1, borderColor: C.border, marginBottom: 17 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 19 },
-  sectionTitle: { fontSize: 18, lineHeight: 29, fontWeight: '700', color: C.dark },
-  field: { marginBottom: 17 }, label: { fontSize: 13, lineHeight: 23, fontWeight: '600', color: C.dark, marginBottom: 8 },
+  sectionTitle: { fontSize: 18, lineHeight: 29, fontWeight: '700', color: C.dark, includeFontPadding: true, paddingRight: 9, flexShrink: 0 },
+  field: { marginBottom: 17 }, label: { alignSelf: 'flex-start', fontSize: 13, lineHeight: 23, fontWeight: '600', color: C.dark, marginBottom: 8, includeFontPadding: true, paddingRight: 10, flexShrink: 0 },
   input: { borderWidth: 1, borderColor: C.border, borderRadius: 11, backgroundColor: '#fff', minHeight: 49, paddingHorizontal: 13, paddingVertical: 10, color: C.dark, fontSize: 14, includeFontPadding: true },
   multiline: { minHeight: 99, paddingTop: 12 },
   select: { minHeight: 49, paddingHorizontal: 13, paddingVertical: 12, borderWidth: 1, borderColor: C.border, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -363,7 +363,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   choice: { flex: 1, flexDirection: 'row', gap: 9, borderWidth: 1, borderColor: C.border, borderRadius: 11, paddingHorizontal: 15, paddingVertical: 12, alignItems: 'center' },
   choiceActive: { borderColor: C.gold, backgroundColor: C.light },
-  choiceText: { fontSize: 14, fontWeight: '600', color: C.dark },
+  choiceText: { fontSize: 14, lineHeight: 23, fontWeight: '600', color: C.dark, minWidth: 54, paddingRight: 9, flexShrink: 0, includeFontPadding: true },
   productBox: { padding: 14, borderRadius: 12, borderWidth: 1, borderColor: C.border, backgroundColor: '#fdfcfb', marginBottom: 13 },
   productTitle: { color: C.dark, fontSize: 14, lineHeight: 24, fontWeight: '700', marginBottom: 12 },
   totalBox: { padding: 16, borderRadius: 12, backgroundColor: C.light, marginBottom: 15, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -371,7 +371,7 @@ const s = StyleSheet.create({
   indicator: { marginBottom: 12 },
   button: { minHeight: 46, borderRadius: 11, paddingHorizontal: 15, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   buttonPrimary: { backgroundColor: C.gold }, buttonSecondary: { borderWidth: 1, borderColor: C.border, backgroundColor: C.white },
-  buttonText: { color: C.white, fontSize: 13, lineHeight: 23, fontWeight: '700' },
+  buttonText: { color: C.white, fontSize: 13, lineHeight: 23, fontWeight: '700', includeFontPadding: true, paddingRight: 9, flexShrink: 0 },
   footer: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 11, marginTop: 4 },
   modalOverlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 20 },
   modalCard: { backgroundColor: C.white, borderRadius: 17, padding: 18, maxHeight: '80%' },

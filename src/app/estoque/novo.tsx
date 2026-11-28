@@ -4,8 +4,8 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-    ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
-    ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
+  ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../../lib/api';
@@ -224,9 +224,6 @@ export default function NovoEstoqueScreen() {
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
         <Pressable onPress={() => router.back()} style={s.back}><Ionicons name="arrow-back" size={18} color={C.gold} /><SafeText style={s.backText}>Voltar para estoque</SafeText></Pressable>
-        <SafeText style={s.heading}>Cadastrar item no estoque</SafeText>
-        <SafeText style={s.subtitle}>Registre materiais, insumos e suas quantidades iniciais.</SafeText>
-
         <Section title="É um produto registrado?" icon="cube-outline">
           <View style={s.choices}>
             <Choice value="YES" label="Sim" selected={choice === 'YES'} onPress={() => changeChoice('YES')} />
@@ -257,13 +254,12 @@ export default function NovoEstoqueScreen() {
             onChangeText={value => update('description', value)} placeholder="Informações adicionais sobre o item..." placeholderTextColor="#a8a29e" /></Field>
         </Section>
 
-        <Section title="Controle de estoque" description="Defina o saldo inicial e a quantidade mínima desejada." icon="layers-outline">
+        <Section title="Controle de estoque" description="" icon="layers-outline">
           <Field label="Quantidade" required><TextInput style={s.input} keyboardType="number-pad" value={form.quantity}
             onChangeText={value => update('quantity', value)} placeholder="Ex.: 50" placeholderTextColor="#a8a29e" /></Field>
           <Field label="Qtd. mínima para alertar estoque baixo"><TextInput style={s.input} keyboardType="number-pad" value={form.minimumQuantity}
             onChangeText={value => update('minimumQuantity', value)} placeholder="Ex.: 10" placeholderTextColor="#a8a29e" /></Field>
           {selectField('Unidade de medida', form.unit, [{ value: '', label: 'Selecione uma unidade' }, ...UNIT_OPTIONS], value => update('unit', value))}
-          <View style={s.notice}><SafeText style={s.noticeText}>Quando a quantidade inicial for maior que zero, o sistema registrará automaticamente uma movimentação de entrada no estoque.</SafeText></View>
         </Section>
 
         <Section title="Características do item" description="Informações opcionais para diferenciar materiais e variações." icon="options-outline">
@@ -323,7 +319,7 @@ const s = StyleSheet.create({
   flex: { flex: 1 }, safe: { flex: 1, backgroundColor: C.bg },
   content: { paddingHorizontal: 16, paddingTop: 19, paddingBottom: 40 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, alignSelf: 'flex-start' },
-  backText: { color: C.gold, fontWeight: '700', fontSize: 13, lineHeight: 22 },
+  backText: { color: C.gold, fontWeight: '700', fontSize: 13, lineHeight: 22, minWidth: 165, paddingRight: 8, includeFontPadding: true },
   heading: { color: C.ink, fontSize: 27, lineHeight: 39, fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif' },
   subtitle: { color: C.muted, fontSize: 13, lineHeight: 22, marginTop: 5, marginBottom: 20 },
   card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 17, padding: 17, marginBottom: 15 },
@@ -335,7 +331,7 @@ const s = StyleSheet.create({
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   choice: { minWidth: 105, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 13, borderRadius: 12, borderWidth: 1, borderColor: C.border },
   choiceActive: { backgroundColor: '#f4ede2', borderColor: C.gold },
-  choiceText: { color: C.ink, fontSize: 14, fontWeight: '700', lineHeight: 23 },
+  choiceText: { color: C.ink, fontSize: 14, fontWeight: '700', lineHeight: 23, minWidth: 48, paddingRight: 6, includeFontPadding: true },
   topGap: { marginTop: 18 }, field: { marginBottom: 15 },
   label: { color: C.ink, fontSize: 13, lineHeight: 23, fontWeight: '600', marginBottom: 7 },
   input: { minHeight: 49, backgroundColor: '#fff', borderRadius: 11, borderWidth: 1, borderColor: C.border, paddingHorizontal: 13, paddingVertical: 10, color: C.ink, fontSize: 14, includeFontPadding: true },
@@ -348,9 +344,9 @@ const s = StyleSheet.create({
   noticeText: { color: C.muted, fontSize: 13, lineHeight: 22 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 9, marginTop: 4 },
   cancel: { borderWidth: 1, borderColor: C.border, borderRadius: 11, minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 16 },
-  cancelText: { color: C.ink, fontWeight: '700', fontSize: 13, lineHeight: 22 },
+  cancelText: { color: C.ink, fontWeight: '700', fontSize: 13, lineHeight: 22, minWidth: 86, paddingRight: 8, textAlign: 'center', includeFontPadding: true },
   save: { borderRadius: 11, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 17, backgroundColor: C.gold },
-  saveText: { color: '#fff', fontWeight: '700', fontSize: 13, lineHeight: 22 }, disabled: { opacity: 0.5 },
+  saveText: { color: '#fff', fontWeight: '700', fontSize: 13, lineHeight: 22, minWidth: 128, paddingRight: 8, textAlign: 'center', includeFontPadding: true }, disabled: { opacity: 0.5 },
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'flex-end' },
   sheet: { maxHeight: '83%', minHeight: 250, backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 18, paddingBottom: 30 },
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 18 },
