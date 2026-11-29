@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -66,6 +67,7 @@ function Button({ label, icon, onPress, secondary = false }: { label: string; ic
   return <Pressable accessibilityRole="button" onPress={onPress} style={[s.button, secondary ? s.secondary : s.primary]}>{icon && <Ionicons name={icon} size={18} color={secondary ? C.gold : '#fff'} />}<Text allowFontScaling={false} numberOfLines={1} style={[s.buttonLabel, { width: Math.ceil(label.length * 9.5) + 12, color: secondary ? C.ink : '#fff', textAlign: 'center' }]}>{label}</Text></Pressable>;
 }
 export default function ClienteDetalhesScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const [client, setClient] = useState<Client | null>(null);
@@ -116,51 +118,76 @@ export default function ClienteDetalhesScreen() {
   const select = (label: string, value: string, options: Option[], onPick: (next: string) => void) => <View style={s.field}><SafeText style={s.label}>{label}</SafeText><Pressable style={s.select} onPress={() => openPicker(label, value, options, onPick)}><SafeText style={s.selectText}>{options.find(option => option.value === value)?.label ?? 'Selecione'}</SafeText><Ionicons name="chevron-down-outline" color={C.gold} size={18} /></Pressable></View>;
   const load = useCallback(async (signal: AbortSignal) => {
     if (!id) { setError('Cliente não encontrado.'); setLoading(false); setSalesLoading(false); return; }
-    setLoading(true); setSalesLoading(true); setError(null); setSalesError(null);
+    const cachedClient = queryClient.getQueryData<Client>(['clients', 'detail', id]);
+    const cachedSales = queryClient.getQueryData<Sale[]>(['clients', 'sales', id]);
+    if (cachedClient) setClient(cachedClient);
+    if (cachedSales) setSales(cachedSales);
+    setLoading(!cachedClient); setSalesLoading(!cachedSales); setError(null); setSalesError(null);
     try {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token || token === 'undefined' || token === 'null') { router.replace('/'); return; }
+      if (signal.aborted) return;
       const headers = { Authorization: `Bearer ${token}` };
-      const clientPromise = api.get<Client>('/users/id', { params: { userId: id }, headers, signal });
-      const categoriesPromise = api.get<Category[]>('/categories', { headers, signal }).catch(() => null);
-      const salesPromise = (async () => {
-        const result: Sale[] = [];
-        let page = 0; let totalPages = 1;
-        do {
-          const response = await api.get<SalesResponse>('/sales', { params: { page, size: 100, sortBy: 'createdAt', sortDirection: 'DESC' }, headers, signal });
-          result.push(...(response.data.sales ?? []).filter(sale => sale.customerId === id));
-          totalPages = response.data.pagination?.totalPages ?? 1;
-          page++;
-        } while (page < totalPages && !signal.aborted);
-        return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      })();
+      const clientPromise = queryClient.fetchQuery({
+        queryKey: ['clients', 'detail', id], staleTime: 60 * 1000,
+        queryFn: async ({ signal: querySignal }) => {
+          const { data } = await api.get<Client>('/users/id', { params: { userId: id }, headers, signal: querySignal });
+          return data;
+        },
+      });
+      const categoriesPromise = queryClient.fetchQuery({
+        queryKey: ['categories', 'product'], staleTime: 24 * 60 * 60 * 1000,
+        queryFn: async ({ signal: querySignal }) => {
+          const { data } = await api.get<Category[]>('/categories', { headers, signal: querySignal });
+          return Array.isArray(data) ? data.filter(item => item.type === 'PRODUCT') : [];
+        },
+      }).catch(() => null);
+      const salesPromise = queryClient.fetchQuery({
+        queryKey: ['clients', 'sales', id], staleTime: 60 * 1000,
+        queryFn: async ({ signal: querySignal }) => {
+          const result: Sale[] = [];
+          let page = 0; let totalPages = 1;
+          do {
+            const response = await api.get<SalesResponse>('/sales', {
+              params: { page, size: 100, sortBy: 'createdAt', sortDirection: 'DESC' }, headers, signal: querySignal,
+            });
+            result.push(...(response.data.sales ?? []).filter(sale => sale.customerId === id));
+            totalPages = response.data.pagination?.totalPages ?? 1;
+            page++;
+          } while (page < totalPages && !querySignal.aborted);
+          return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        },
+      });
       // A ficha do cliente não depende do histórico de vendas para aparecer.
       try {
-        const response = await clientPromise;
-        if (!signal.aborted) setClient(response.data);
+        const data = await clientPromise;
+        if (!signal.aborted) setClient(data);
       } catch (cause) {
         if (!signal.aborted) {
-          setClient(null);
-          setError(axios.isAxiosError(cause) && cause.response?.status === 404 ? 'Cliente não encontrado.' : axios.isAxiosError(cause) && cause.response?.status === 403 ? 'Você não possui permissão para visualizar este cliente.' : 'Não foi possível carregar o cliente.');
+          if (!cachedClient) setClient(null);
+          if (!cachedClient) setError(axios.isAxiosError(cause) && cause.response?.status === 404 ? 'Cliente não encontrado.' : axios.isAxiosError(cause) && cause.response?.status === 403 ? 'Você não possui permissão para visualizar este cliente.' : 'Não foi possível carregar o cliente.');
         }
       } finally { if (!signal.aborted) setLoading(false); }
       const categoryResult = await categoriesPromise;
-      if (!signal.aborted) {
-        setCategories(Array.isArray(categoryResult?.data) ? categoryResult.data.filter(item => item.type === 'PRODUCT') : []);
-      }
+      if (!signal.aborted && categoryResult) setCategories(categoryResult);
       try {
         const purchased = await salesPromise;
         if (signal.aborted) return;
         setSales(purchased);
         const ids = [...new Set(purchased.flatMap(sale => (sale.items ?? []).map(item => item.productId)))];
         const resolved = await Promise.allSettled(ids.map(async productId => {
-          const { data } = await api.get<ProductInfo>(`/products/${encodeURIComponent(productId)}`, { headers, signal });
-          const product = (data as ProductInfo & { product?: ProductInfo }).product ?? data;
+          const product = await queryClient.fetchQuery({
+            queryKey: ['products', 'detail', productId], staleTime: 5 * 60 * 1000,
+            queryFn: async ({ signal: querySignal }) => {
+              const { data } = await api.get<ProductInfo>(`/products/${encodeURIComponent(productId)}`, { headers, signal: querySignal });
+              return (data as ProductInfo & { product?: ProductInfo }).product ?? data;
+            },
+          });
           return [productId, product] as const;
         }));
         if (!signal.aborted) setProductsById(Object.fromEntries(resolved.filter((item): item is PromiseFulfilledResult<readonly [string, ProductInfo]> => item.status === 'fulfilled').map(item => item.value)));
       } catch (cause) {
-        if (!signal.aborted) setSalesError(axios.isAxiosError(cause) ? `Não foi possível carregar as compras${cause.response ? ` (HTTP ${cause.response.status})` : ''}.` : 'Não foi possível carregar as compras.');
+        if (!signal.aborted && !cachedSales) setSalesError(axios.isAxiosError(cause) ? `Não foi possível carregar as compras${cause.response ? ` (HTTP ${cause.response.status})` : ''}.` : 'Não foi possível carregar as compras.');
       } finally { if (!signal.aborted) setSalesLoading(false); }
     } catch (cause) {
       if (!signal.aborted) {
@@ -168,7 +195,16 @@ export default function ClienteDetalhesScreen() {
         setLoading(false); setSalesLoading(false);
       }
     } finally { if (!signal.aborted) setRefreshing(false); }
-  }, [id]);
+  }, [id, queryClient]);
+  const refreshClient = () => {
+    if (id) {
+      void queryClient.invalidateQueries({ queryKey: ['clients', 'detail', id], refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: ['clients', 'sales', id], refetchType: 'none' });
+    }
+    void queryClient.invalidateQueries({ queryKey: ['categories', 'product'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['products', 'detail'], refetchType: 'none' });
+    setReload(n => n + 1);
+  };
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load, reload]);
   const purchasedProducts = useMemo(() => Object.values(productsById).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')), [productsById]);
   const filteredSales = useMemo(() => sales.filter(sale => {
@@ -202,8 +238,8 @@ export default function ClienteDetalhesScreen() {
   const menuNav = (label: string, route?: string) => { setMenuOpen(false); if (route) router.push(route as never); else Alert.alert(label, 'Esta seção ainda não foi implementada no aplicativo mobile.'); };
   const email = client?.email && !EMAIL_GENERATED.test(client.email) ? clean(client.email) : '';
   return <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
-    <View style={s.topbar}><Pressable style={s.iconButton} onPress={() => setMenuOpen(true)}><Ionicons name="menu-outline" size={26} color={C.ink} /></Pressable><SafeText style={s.topbarTitle}>Cliente</SafeText><Pressable style={s.iconButton} onPress={() => setReload(n => n + 1)}><Ionicons name="refresh-outline" size={21} color={C.gold} /></Pressable></View>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setReload(n => n + 1); }} colors={[C.gold]} tintColor={C.gold} />}>
+    <View style={s.topbar}><Pressable style={s.iconButton} onPress={() => setMenuOpen(true)}><Ionicons name="menu-outline" size={26} color={C.ink} /></Pressable><SafeText style={s.topbarTitle}>Cliente</SafeText><Pressable style={s.iconButton} onPress={refreshClient}><Ionicons name="refresh-outline" size={21} color={C.gold} /></Pressable></View>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); refreshClient(); }} colors={[C.gold]} tintColor={C.gold} />}>
       <View style={s.actions}><Button label="Voltar" icon="arrow-back-outline" secondary onPress={() => router.push('/clientes' as never)} />{client && <Button label="Editar cliente" icon="pencil-outline" onPress={() => router.push(`/clientes/${encodeURIComponent(id ?? '')}/editar` as never)} />}</View>
       {loading ? <View style={s.feedback}><ActivityIndicator color={C.gold} size="large" /></View> : error ? <View style={s.feedback}><SafeText style={s.error}>{error}</SafeText></View> : client ? <>
         <View style={s.panel}>

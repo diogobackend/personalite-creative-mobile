@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -104,6 +105,7 @@ function Button({ label, icon, onPress, secondary, disabled }: {
   </Pressable>;
 }
 export default function NovoClienteScreen() {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<ClientForm>({ ...INITIAL });
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitting, setSubmitting] = useState(false);
@@ -153,6 +155,8 @@ export default function NovoClienteScreen() {
         address: optional(form.address),
         birthDate: form.birthDate ? toIsoDate(form.birthDate) : null,
       }, { headers: { Authorization: `Bearer ${token}` } });
+      void queryClient.invalidateQueries({ queryKey: ['clients'] });
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
       Alert.alert('Sucesso', 'Cliente cadastrado com sucesso!', [
         { text: 'OK', onPress: () => router.replace('/clientes') },
       ]);

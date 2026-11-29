@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View,
@@ -129,9 +130,13 @@ function BirthDateField({ value, onChange, onCalendar, error }: { value: string;
 export default function EditarClienteScreen() {
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
-  const [client, setClient] = useState<Client | null>(null);
-  const [form, setForm] = useState<ClientForm>({ ...INITIAL_FORM });
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const clientQueryKey = ['clients', 'detail', id] as const;
+  const cachedClient = () => id ? queryClient.getQueryData<Client>(clientQueryKey) ?? null : null;
+  const [client, setClient] = useState<Client | null>(cachedClient);
+  const [form, setForm] = useState<ClientForm>(() => { const cached = cachedClient(); return cached ? formatClientForm(cached) : { ...INITIAL_FORM }; });
+  const [loading, setLoading] = useState(() => !cachedClient());
+  const formEdited = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
@@ -156,36 +161,46 @@ export default function EditarClienteScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const cached = queryClient.getQueryData<Client>(['clients', 'detail', id]);
+    setLoading(!cached);
     setError(null);
     try {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token || token === 'undefined' || token === 'null') {
         throw new Error('Sessão não encontrada. Faça login novamente.');
       }
-      const { data } = await api.get<Client>('/users/id', {
-        params: { userId: id },
-        headers: { Authorization: `Bearer ${token}` },
-        signal,
+      if (signal.aborted) return;
+      const data = await queryClient.fetchQuery({
+        queryKey: ['clients', 'detail', id],
+        staleTime: 60 * 1000,
+        queryFn: async ({ signal: querySignal }) => {
+          const response = await api.get<Client>('/users/id', {
+            params: { userId: id },
+            headers: { Authorization: `Bearer ${token}` },
+            signal: querySignal,
+          });
+          return response.data;
+        },
       });
       if (signal.aborted) return;
+      // Não sobrescreve alterações do formulário quando os dados vêm do cache.
       setClient(data);
-      setForm(formatClientForm(data));
-      setFieldErrors({});
+      if (!formEdited.current) { setForm(formatClientForm(data)); setFieldErrors({}); }
     } catch (cause) {
       if (signal.aborted || axios.isCancel(cause)) return;
-      setClient(null);
+      if (!cached) setClient(null);
       setError(messageForError(cause));
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [id]);
+  }, [id, queryClient]);
   useEffect(() => {
     const controller = new AbortController();
     void loadClient(controller.signal);
     return () => controller.abort();
   }, [loadClient]);
   function update(field: FieldKey, value: string) {
+    formEdited.current = true;
     setForm(previous => ({ ...previous, [field]: value }));
     setFieldErrors(previous => ({ ...previous, [field]: undefined }));
   }
@@ -237,6 +252,10 @@ export default function EditarClienteScreen() {
       await api.patch(`/users/${encodeURIComponent(id)}`, payload, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      // Depois do PATCH, os próximos GETs consultam novamente a API.
+      queryClient.removeQueries({ queryKey: ['clients', 'detail', id], exact: true });
+      void queryClient.invalidateQueries({ queryKey: ['clients'] });
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
       Alert.alert('Sucesso', 'Cliente atualizado com sucesso!', [
         { text: 'OK', onPress: () => router.replace(detailRoute as never) },
       ]);

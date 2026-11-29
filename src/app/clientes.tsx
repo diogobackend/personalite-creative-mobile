@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -178,6 +179,7 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 export default function ClientesScreen() {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Filters>({ ...EMPTY });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY });
   const [advanced, setAdvanced] = useState(false);
@@ -211,8 +213,12 @@ export default function ClientesScreen() {
   const update = (field: keyof Filters, value: string) => setDraft(current => ({ ...current, [field]: value }));
   const choose = (title: string, value: string, options: Option[], onSelect: (selected: string) => void) =>
     setPicker({ title, value, options, onSelect });
+  const listQueryKey = useMemo(() => ['clients', 'list', { page, size, sortBy, direction, applied }] as const,
+    [page, size, sortBy, direction, applied]);
   const load = useCallback(async (signal: AbortSignal) => {
-    setLoading(true);
+    const cached = queryClient.getQueryData<PageResponse<Client>>(listQueryKey);
+    if (cached) setResult(cached);
+    setLoading(!cached);
     setError(null);
     try {
       const token = await SecureStore.getItemAsync('access_token');
@@ -225,27 +231,42 @@ export default function ClientesScreen() {
         const value = applied[key].trim();
         if (value) params[key] = key === 'birthDate' || key === 'dateFrom' || key === 'dateTo' ? toIsoDate(value) ?? value : value;
       });
-      const { data } = await api.get<PageResponse<Client>>('/users', {
-        params, signal, headers: { Authorization: `Bearer ${token}` },
+      if (signal.aborted) return;
+      const data = await queryClient.fetchQuery({
+        queryKey: listQueryKey,
+        staleTime: 60 * 1000,
+        queryFn: async ({ signal: querySignal }) => {
+          const response = await api.get<PageResponse<Client>>('/users', {
+            params, signal: querySignal, headers: { Authorization: `Bearer ${token}` },
+          });
+          return response.data;
+        },
       });
       if (!signal.aborted) setResult(data);
     } catch (cause) {
       if (signal.aborted || axios.isCancel(cause)) return;
-      setResult(null);
-      setError(errorText(cause));
+      if (!cached) {
+        setResult(null);
+        setError(errorText(cause));
+      }
       if (axios.isAxiosError(cause) && cause.response?.status === 401) {
         await SecureStore.deleteItemAsync('access_token');
+        queryClient.clear();
         router.replace('/');
       }
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [applied, page, size, sortBy, direction]);
+  }, [applied, page, size, sortBy, direction, queryClient, listQueryKey]);
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, [load, reloadKey]);
+  function refreshClients() {
+    void queryClient.invalidateQueries({ queryKey: listQueryKey, exact: true, refetchType: 'none' });
+    setReloadKey(n => n + 1);
+  }
   function apply() {
     if ((['birthDate', 'dateFrom', 'dateTo'] as DateFilterKey[]).some(key => draft[key] && !toIsoDate(draft[key]))) {
       Alert.alert('Data inválida', 'Informe uma data válida no formato DD/MM/AAAA.');
@@ -277,6 +298,7 @@ export default function ClientesScreen() {
   async function logout() {
     setMenuOpen(false);
     await SecureStore.deleteItemAsync('access_token');
+    queryClient.clear();
     router.replace('/');
   }
   const selectField = (label: string, value: string, options: Option[], onSelect: (selected: string) => void) =>
@@ -296,14 +318,14 @@ export default function ClientesScreen() {
           <Ionicons name="menu-outline" color={C.text} size={27} />
         </Pressable>
         <Text style={s.topbarTitle}>Clientes</Text>
-        <Pressable onPress={() => setReloadKey(n => n + 1)} style={s.topbarIcon} accessibilityLabel="Atualizar clientes">
+        <Pressable onPress={refreshClients} style={s.topbarIcon} accessibilityLabel="Atualizar clientes">
           <Ionicons name="refresh-outline" color={C.gold} size={21} />
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         contentContainerStyle={s.content}
         refreshControl={<RefreshControl refreshing={refreshing}
-          onRefresh={() => { setRefreshing(true); setReloadKey(n => n + 1); }}
+          onRefresh={() => { setRefreshing(true); refreshClients(); }}
           colors={[C.gold]} tintColor={C.gold} />}>
         <View style={s.headingBlock}>
           <Button label="Cadastrar cliente" icon="add" onPress={() => router.push('/clientes/novo' as never)} />
@@ -349,7 +371,7 @@ export default function ClientesScreen() {
               v => { setSize(Number(v)); setPage(0); })}</View>
           </View>
           {loading ? <View style={s.feedback}><ActivityIndicator size="large" color={C.gold} /><Text style={s.helper}>Carregando clientes...</Text></View>
-            : error ? <View style={s.feedback}><Text style={s.error}>{error}</Text><Button label="Tentar novamente" secondary onPress={() => setReloadKey(n => n + 1)} /></View>
+            : error ? <View style={s.feedback}><Text style={s.error}>{error}</Text><Button label="Tentar novamente" secondary onPress={refreshClients} /></View>
             : !result?.content?.length ? <View style={s.feedback}>
               <Ionicons name="people-outline" size={38} color={C.gold} />
               <Text style={s.empty}>Nenhum cliente encontrado.</Text>
