@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -81,6 +82,7 @@ function Selection({ label, value, onPress }: { label: string; value: string; on
 }
 
 export default function EditarProdutoScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string }>();
   const id = typeof params.id === 'string' ? params.id : '';
   const idCounter = useRef(1);
@@ -106,13 +108,19 @@ export default function EditarProdutoScreen() {
         const token = await SecureStore.getItemAsync('access_token');
         if (!token) { if (!controller.signal.aborted) router.replace('/'); return; }
         const headers = { Authorization: `Bearer ${token}` };
-        const [productResponse, categoriesResponse] = await Promise.all([
-          api.get<Product>(`/products/${encodeURIComponent(id)}`, { headers, signal: controller.signal }),
-          api.get<Category[]>('/categories', { headers, params: { type: 'PRODUCT' }, signal: controller.signal }),
+        const [product, categoryData] = await Promise.all([
+          queryClient.fetchQuery({
+            queryKey: ['products', 'detail', id],
+            queryFn: async ({ signal }) => (await api.get<Product>(`/products/${encodeURIComponent(id)}`, { headers, signal })).data,
+          }),
+          queryClient.fetchQuery({
+            queryKey: ['categories', 'product'],
+            staleTime: 24 * 60 * 60 * 1000,
+            queryFn: async ({ signal }) => (await api.get<Category[]>('/categories', { headers, params: { type: 'PRODUCT' }, signal })).data,
+          }),
         ]);
         if (controller.signal.aborted) return;
-        const product = productResponse.data;
-        const productCategories = categoriesResponse.data.filter(item => item.type === 'PRODUCT');
+        const productCategories = categoryData.filter(item => item.type === 'PRODUCT');
         setOriginal(product);
         setCategories(productCategories);
         setCategoryId(product.categoryId ?? productCategories.find(item => item.name === product.category)?.id ?? '');
@@ -138,7 +146,7 @@ export default function EditarProdutoScreen() {
     };
     void load();
     return () => controller.abort();
-  }, [id]);
+  }, [id, queryClient]);
 
   const updateForm = <K extends keyof Form,>(key: K, value: Form[K]) => setForm(current => ({ ...current, [key]: value }));
   const updatePrice = (key: number, patch: Partial<PriceRow>) => setPrices(current => current.map(item => item.key === key ? { ...item, ...patch } : item));
@@ -239,6 +247,10 @@ export default function EditarProdutoScreen() {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token) { router.replace('/'); return; }
       await api.patch(`/products/${encodeURIComponent(id)}`, body, { headers: { Authorization: `Bearer ${token}` } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['products'], refetchType: 'none' }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'], refetchType: 'none' }),
+      ]);
       Alert.alert('Sucesso', 'Produto atualizado com sucesso!', [{ text: 'Voltar aos produtos', onPress: back }]);
     } catch (error) {
       if (axios.isAxiosError(error) && error.response?.status === 401) { await SecureStore.deleteItemAsync('access_token'); router.replace('/'); }

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -126,6 +127,7 @@ function Variation({ item }: { item: InventoryItem }) {
 }
 
 export default function ProductDetailsScreen() {
+  const queryClient = useQueryClient();
   const { id } = useLocalSearchParams<{ id: string }>();
   const productId = typeof id === 'string' ? id : '';
   const [product, setProduct] = useState<Product | null>(null);
@@ -170,7 +172,10 @@ export default function ProductDetailsScreen() {
       setLoading(true); setError(null);
       try {
         const headers = await auth();
-        const { data } = await api.get<Product>(`/products/${encodeURIComponent(productId)}`, { headers, signal: controller.signal });
+        const data = await queryClient.fetchQuery({
+          queryKey: ['products', 'detail', productId],
+          queryFn: async ({ signal }) => (await api.get<Product>(`/products/${encodeURIComponent(productId)}`, { headers, signal })).data,
+        });
         if (!controller.signal.aborted) setProduct(data);
       } catch (cause) {
         if (!controller.signal.aborted && !axios.isCancel(cause)) {
@@ -182,7 +187,7 @@ export default function ProductDetailsScreen() {
     }
     void load();
     return () => controller.abort();
-  }, [productId, refreshKey, auth, handleFailure]);
+  }, [productId, refreshKey, auth, handleFailure, queryClient]);
 
   const loadRelated = useCallback(async (section: SectionName) => {
     if (!productId) return;
@@ -192,48 +197,68 @@ export default function ProductDetailsScreen() {
       const headers = await auth();
       const MAX_PAGES = 100;
       if (section === 'inventory') {
-        const collected: InventoryItem[] = [];
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const { data } = await api.get<InventoryPage>('/inventory', {
-            headers, params: { page, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
-          });
-          collected.push(...(data.content ?? []).filter(item => item.productId === productId));
-          if (page + 1 >= (data.totalPages ?? 1)) break;
-        }
+        const collected = await queryClient.fetchQuery({
+          queryKey: ['inventory', 'by-product', productId],
+          queryFn: async ({ signal }) => {
+            const items: InventoryItem[] = [];
+            for (let page = 0; page < MAX_PAGES; page++) {
+              const { data } = await api.get<InventoryPage>('/inventory', {
+                headers, params: { page, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }, signal,
+              });
+              items.push(...(data.content ?? []).filter(item => item.productId === productId));
+              if (page + 1 >= (data.totalPages ?? 1)) break;
+            }
+            return items;
+          },
+        });
         setInventory(collected);
       } else if (section === 'expenses') {
-        const collected: ProductExpense[] = [];
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const { data } = await api.get<ExpensePage>('/expenses', { headers, params: { page, size: 100 } });
-          for (const item of data.content ?? []) {
-            const allocation = item.products?.find(p => p.productId === productId);
-            if (allocation) collected.push({ ...item, date: item.expenseDate, value: Number(allocation.allocatedValue) });
-          }
-          if (page + 1 >= (data.totalPages ?? 1)) break;
-        }
-        setExpenses(collected.sort((a, b) => b.date.localeCompare(a.date)));
+        const collected = await queryClient.fetchQuery({
+          queryKey: ['expenses', 'by-product', productId],
+          queryFn: async ({ signal }) => {
+            const items: ProductExpense[] = [];
+            for (let page = 0; page < MAX_PAGES; page++) {
+              const { data } = await api.get<ExpensePage>('/expenses', { headers, params: { page, size: 100 }, signal });
+              for (const item of data.content ?? []) {
+                const allocation = item.products?.find(p => p.productId === productId);
+                if (allocation) items.push({ ...item, date: item.expenseDate, value: Number(allocation.allocatedValue) });
+              }
+              if (page + 1 >= (data.totalPages ?? 1)) break;
+            }
+            return items.sort((a, b) => b.date.localeCompare(a.date));
+          },
+        });
+        setExpenses(collected);
       } else {
-        const collected: ProductSale[] = [];
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const { data } = await api.get<SalePage>('/sales', {
-            headers, params: { page, size: 100, sortBy: 'createdAt', sortDirection: 'DESC' },
-          });
-          for (const sale of data.sales ?? []) {
-            const items = (sale.items ?? []).filter(item => item.productId === productId);
-            if (items.length) collected.push({
-              ...sale, date: sale.createdAt, status: sale.paymentStatus,
-              quantity: items.reduce((sum, item) => sum + item.quantity, 0),
-              total: items.reduce((sum, item) => sum + (item.totalPrice ?? item.quantity * (item.unitPrice ?? 0) + (item.additionalAmount ?? 0)), 0),
-            });
-          }
-          if (page + 1 >= (data.pagination?.totalPages ?? 1)) break;
-        }
-        collected.sort((a, b) => b.date.localeCompare(a.date));
+        const collected = await queryClient.fetchQuery({
+          queryKey: ['sales', 'by-product', productId],
+          queryFn: async ({ signal }) => {
+            const items: ProductSale[] = [];
+            for (let page = 0; page < MAX_PAGES; page++) {
+              const { data } = await api.get<SalePage>('/sales', {
+                headers, params: { page, size: 100, sortBy: 'createdAt', sortDirection: 'DESC' }, signal,
+              });
+              for (const sale of data.sales ?? []) {
+                const products = (sale.items ?? []).filter(item => item.productId === productId);
+                if (products.length) items.push({
+                  ...sale, date: sale.createdAt, status: sale.paymentStatus,
+                  quantity: products.reduce((sum, item) => sum + item.quantity, 0),
+                  total: products.reduce((sum, item) => sum + (item.totalPrice ?? item.quantity * (item.unitPrice ?? 0) + (item.additionalAmount ?? 0)), 0),
+                });
+              }
+              if (page + 1 >= (data.pagination?.totalPages ?? 1)) break;
+            }
+            return items.sort((a, b) => b.date.localeCompare(a.date));
+          },
+        });
         setSales(collected);
         const unique = [...new Set(collected.map(sale => sale.customerId))];
         const names = await Promise.allSettled(unique.map(async userId => {
-          const { data } = await api.get<{ name: string }>('/users/id', { headers, params: { userId } });
-          return [userId, data.name] as const;
+          const name = await queryClient.fetchQuery({
+            queryKey: ['users', 'detail', userId],
+            queryFn: async ({ signal }) => (await api.get<{ name: string }>('/users/id', { headers, params: { userId }, signal })).data.name,
+          });
+          return [userId, name] as const;
         }));
         setCustomerNames(Object.fromEntries(names.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])));
       }
@@ -243,7 +268,7 @@ export default function ProductDetailsScreen() {
     } finally {
       setRelatedLoading(current => ({ ...current, [section]: false }));
     }
-  }, [auth, handleFailure, productId]);
+  }, [auth, handleFailure, productId, queryClient]);
 
   const toggleRelated = (section: SectionName) => {
     const opening = !relatedOpen[section];
@@ -251,6 +276,11 @@ export default function ProductDetailsScreen() {
     if (opening) void loadRelated(section);
   };
   const reload = () => {
+    if (!productId) return;
+    void queryClient.invalidateQueries({ queryKey: ['products', 'detail', productId], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['sales', 'by-product', productId], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['expenses', 'by-product', productId], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['inventory', 'by-product', productId], refetchType: 'none' });
     setRefreshKey(i => i + 1);
     (Object.keys(relatedOpen) as SectionName[]).forEach(key => {
       if (relatedOpen[key]) void loadRelated(key);

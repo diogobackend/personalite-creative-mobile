@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -108,6 +109,7 @@ function OptionField({ label, value, placeholder, onPress, required }: {
 }
 
 export default function NovoProdutoScreen() {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<ProductForm>({
     code: '', name: '', categoryId: '', description: '', minimumQuantity: '',
     pricingType: 'TIERED', shelfLifeDays: '', productionLeadTimeMinDays: '',
@@ -129,8 +131,12 @@ export default function NovoProdutoScreen() {
       try {
         const token = await SecureStore.getItemAsync('access_token');
         if (!token) { router.replace('/'); return; }
-        const { data } = await api.get<Category[]>('/categories', {
-          headers: { Authorization: `Bearer ${token}` },
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'all'],
+          staleTime: 24 * 60 * 60 * 1000,
+          queryFn: async ({ signal }) => (await api.get<Category[]>('/categories', {
+            headers: { Authorization: `Bearer ${token}` }, signal,
+          })).data,
         });
         if (active) setCategories(data.filter(item => item.type === 'PRODUCT').sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
       } catch (error) {
@@ -219,6 +225,10 @@ export default function NovoProdutoScreen() {
         })),
       };
       await api.post('/products', payload, { headers: { Authorization: `Bearer ${token}` } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+      ]);
       Alert.alert('Sucesso', 'Produto cadastrado com sucesso!', [
         { text: 'Ver produtos', onPress: () => router.replace('/produtos') },
       ]);

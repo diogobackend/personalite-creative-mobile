@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -114,6 +115,7 @@ function SelectChips({ title, value, options, onChange }: {
 }
 
 export default function ProdutosScreen() {
+  const queryClient = useQueryClient();
   const [categories, setCategories] = useState<Category[]>([]);
   const [draft, setDraft] = useState<Filters>({ ...INITIAL });
   const [applied, setApplied] = useState<Filters>({ ...INITIAL });
@@ -138,8 +140,12 @@ export default function ProdutosScreen() {
       try {
         const token = await SecureStore.getItemAsync('access_token');
         if (!token || controller.signal.aborted) return;
-        const { data } = await api.get<Category[]>('/categories', {
-          params: { type: 'PRODUCT' }, headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'product'],
+          staleTime: 24 * 60 * 60 * 1000,
+          queryFn: async ({ signal }) => (await api.get<Category[]>('/categories', {
+            params: { type: 'PRODUCT' }, headers: { Authorization: `Bearer ${token}` }, signal,
+          })).data,
         });
         if (!controller.signal.aborted) setCategories(data.filter(c => c.type === 'PRODUCT').sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
       } catch (cause) {
@@ -147,7 +153,7 @@ export default function ProdutosScreen() {
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [queryClient, reloadKey]);
 
   useEffect(() => {
     let mounted = true;
@@ -168,14 +174,18 @@ export default function ProdutosScreen() {
         }
         const { sub } = JSON.parse(decoded) as { sub?: string };
         if (!sub) return;
-        const { data } = await api.get<{ name: string }>('/users/id', {
-          params: { userId: sub }, headers: { Authorization: `Bearer ${token}` },
+        const data = await queryClient.fetchQuery({
+          queryKey: ['users', 'detail', sub],
+          staleTime: 5 * 60 * 1000,
+          queryFn: async ({ signal }) => (await api.get<{ name: string }>('/users/id', {
+            params: { userId: sub }, headers: { Authorization: `Bearer ${token}` }, signal,
+          })).data,
         });
         if (mounted) setUserName(data.name);
       } catch { /* Nome opcional; não impede consulta de produtos. */ }
     })();
     return () => { mounted = false; };
-  }, []);
+  }, [queryClient]);
 
   const openMenuPage = (label: string, route?: '/home' | '/produtos' | '/categorias' | '/vendas' | '/movimentacoes' | '/clientes' | '/estoque' | '/despesas' | '/relatorios' | '/perfil') => {
     setMenuOpen(false);
@@ -186,6 +196,7 @@ export default function ProdutosScreen() {
   const logout = async () => {
     setMenuOpen(false);
     await SecureStore.deleteItemAsync('access_token');
+    queryClient.clear();
     router.replace('/');
   };
 
@@ -212,8 +223,15 @@ export default function ProdutosScreen() {
       params.set('size', String(size));
       params.set('sortBy', sortBy);
       params.set('sortDirection', sortDirection);
-      const { data } = await api.get<ProductsPage>(`/products?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` }, signal,
+      const query = params.toString();
+      const key = ['products', 'list', query] as const;
+      const cached = queryClient.getQueryData<ProductsPage>(key);
+      if (cached && !signal.aborted) { setResult(cached); setLoading(false); }
+      const data = await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: async ({ signal: querySignal }) => (await api.get<ProductsPage>(`/products?${query}`, {
+          headers: { Authorization: `Bearer ${token}` }, signal: querySignal,
+        })).data,
       });
       if (!signal.aborted) setResult(data);
     } catch (cause) {
@@ -222,19 +240,26 @@ export default function ProdutosScreen() {
         setError(getError(cause));
         if (axios.isAxiosError(cause) && cause.response?.status === 401) {
           await SecureStore.deleteItemAsync('access_token');
+          queryClient.clear();
           router.replace('/');
         }
       }
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [applied, page, size, sortBy, sortDirection, reloadKey]);
+  }, [applied, page, size, sortBy, sortDirection, reloadKey, queryClient]);
 
   useEffect(() => {
     const controller = new AbortController();
     void fetchProducts(controller.signal);
     return () => controller.abort();
   }, [fetchProducts]);
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['products'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['categories', 'product'], refetchType: 'none' });
+    setReloadKey(value => value + 1);
+  };
 
   const search = () => { setPage(0); setApplied({ ...draft }); setFiltersOpen(false); };
   const clear = () => { setDraft({ ...INITIAL }); setApplied({ ...INITIAL }); setPage(0); setFiltersOpen(false); };
@@ -288,7 +313,7 @@ export default function ProdutosScreen() {
         data={result?.content ?? []} keyExtractor={item => item.id} renderItem={renderProduct}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => setReloadKey(k => k + 1)} tintColor={COLORS.gold} colors={[COLORS.gold]} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={COLORS.gold} colors={[COLORS.gold]} />}
         ListHeaderComponent={<>
           <View style={styles.header}>
             <Pressable style={styles.menuButton} onPress={() => setMenuOpen(true)} accessibilityLabel="Abrir menu" accessibilityRole="button">
@@ -314,7 +339,7 @@ export default function ProdutosScreen() {
             <View style={styles.toolbar}>
               <Pressable style={styles.outlineButton} onPress={() => setFiltersOpen(true)}><Ionicons name="options-outline" size={17} color={COLORS.dark} /><BRText style={styles.outlineText}>Filtros{activeCount ? ` (${activeCount})` : ''}</BRText></Pressable>
               <Pressable style={styles.outlineButton} onPress={() => setSortOpen(true)}><Ionicons name="swap-vertical-outline" size={17} color={COLORS.dark} /><BRText style={styles.outlineText}>Ordenar</BRText></Pressable>
-              <Pressable style={styles.iconButton} onPress={() => setReloadKey(k => k + 1)} accessibilityLabel="Atualizar produtos"><Ionicons name="refresh-outline" size={20} color={COLORS.gold} /></Pressable>
+              <Pressable style={styles.iconButton} onPress={refresh} accessibilityLabel="Atualizar produtos"><Ionicons name="refresh-outline" size={20} color={COLORS.gold} /></Pressable>
             </View>
           </View>
           <View style={styles.resultsHeader}>
@@ -322,7 +347,7 @@ export default function ProdutosScreen() {
             <BRText style={styles.subtitle}>{loading ? 'Carregando...' : result ? `${result.totalElements} produto(s) encontrado(s)` : 'Consulta de produtos'}</BRText>
             <BRText style={styles.smallMuted}>Ordenação: {sortLabel} · {sortDirection === 'ASC' ? 'Crescente' : 'Decrescente'} · {size} por página</BRText>
           </View>
-          {error && <View style={styles.message}><BRText style={styles.error}>{error}</BRText><Pressable onPress={() => setReloadKey(k => k + 1)}><BRText style={styles.actionText}>Tentar novamente</BRText></Pressable></View>}
+          {error && <View style={styles.message}><BRText style={styles.error}>{error}</BRText><Pressable onPress={refresh}><BRText style={styles.actionText}>Tentar novamente</BRText></Pressable></View>}
           {loading && <View style={styles.message}><ActivityIndicator size="large" color={COLORS.gold} /></View>}
           {!loading && !error && (!result || !result.content.length) && <View style={styles.message}><Ionicons name="cube-outline" size={38} color="#cbb58e"/><BRText style={styles.sectionTitle}>Nenhum produto encontrado</BRText><BRText style={styles.subtitle}>Ajuste os filtros ou cadastre um novo produto.</BRText></View>}
         </>}
