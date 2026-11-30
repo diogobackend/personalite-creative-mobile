@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -100,6 +101,7 @@ function Choice({ label, selected, onPress, danger = false }: { label: string; s
 }
 
 export default function NovaVendaScreen() {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<Form>({
     customerId: '', hasDeliveryDeadline: false, deliveryDeadline: '', downPaymentPercentage: '50',
     paidPercentage: '0', paymentMethod: 'PIX', observation: '', additionalAmount: '',
@@ -141,44 +143,75 @@ export default function NovaVendaScreen() {
   const flip = (key: string) => setExpanded(old => ({ ...old, [key]: !old[key] }));
 
   useEffect(() => {
-    const controller = new AbortController();
+    let active = true;
+    const customersKey = ['users', 'list', { page: 0, size: 100 }] as const;
+    const productsKey = ['products', 'list', { page: 0, size: 100, sortBy: 'name', sortDirection: 'ASC' }] as const;
+
+    const applyUsers = (payload: any) => {
+      const users = payload?.content ?? payload;
+      setCustomers((Array.isArray(users) ? users : []).filter((u: { role?: string; roles?: string[] }) =>
+        u.role === 'CANDIDATE' || u.roles?.includes('CANDIDATE')
+      ).map((u: { userId?: string; id?: string; name: string; email?: string; cpf?: string; rg?: string; phone?: string; telephone?: string }) => ({
+        id: u.userId ?? u.id ?? '', name: u.name, email: u.email, cpf: u.cpf, rg: u.rg, phone: u.phone ?? u.telephone,
+      })).filter((u: Customer) => !!u.id));
+    };
+
+    const applyProducts = (payload: any) => {
+      const availableProducts = payload?.content ?? payload;
+      setProducts((Array.isArray(availableProducts) ? availableProducts : []).map((p: {
+        id: string; name: string; commercialCode?: string; code?: string;
+        price?: string | number; salePrice?: string | number; sellingPrice?: string | number;
+        prices?: { minimumQuantity: number; unitPrice: number | string }[];
+        colors?: string[]; sizes?: string[]; materials?: string[]; brands?: string[]; models?: string[];
+      }) => ({
+        id: p.id, name: p.name, commercialCode: p.commercialCode ?? p.code,
+        price: num(p.salePrice ?? p.sellingPrice ?? p.price),
+        prices: (p.prices ?? []).map(t => ({ minimumQuantity: t.minimumQuantity, unitPrice: num(t.unitPrice) ?? 0 }))
+          .filter(t => t.minimumQuantity > 0 && t.unitPrice > 0),
+        colors: p.colors ?? [], sizes: p.sizes ?? [], materials: p.materials ?? [], brands: p.brands ?? [], models: p.models ?? [],
+      })));
+    };
+
+    const cachedUsers = queryClient.getQueryData(customersKey);
+    const cachedProducts = queryClient.getQueryData(productsKey);
+    if (cachedUsers !== undefined) applyUsers(cachedUsers);
+    if (cachedProducts !== undefined) applyProducts(cachedProducts);
+    if (cachedUsers !== undefined && cachedProducts !== undefined) setLoading(false);
+
     const load = async () => {
-      setLoading(true);
+      if (cachedUsers === undefined || cachedProducts === undefined) setLoading(true);
       try {
         const token = await SecureStore.getItemAsync('access_token');
-        if (!token) { router.replace('/'); return; }
-        const config = { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } };
-        const [usersResult, productsResult] = await Promise.all([
-          api.get('/users', { ...config, params: { page: 0, size: 100 } }),
-          api.get('/products', { ...config, params: { page: 0, size: 100, sortBy: 'name', sortDirection: 'ASC' } }),
+        if (!token || token === 'null' || token === 'undefined') {
+          if (active) router.replace('/');
+          return;
+        }
+        if (!active) return;
+        const headers = { Authorization: `Bearer ${token}` };
+        const [users, products] = await Promise.all([
+          queryClient.fetchQuery({
+            queryKey: customersKey,
+            queryFn: async ({ signal }) => (await api.get('/users', { headers, params: { page: 0, size: 100 }, signal })).data,
+          }),
+          queryClient.fetchQuery({
+            queryKey: productsKey,
+            queryFn: async ({ signal }) => (await api.get('/products', {
+              headers, params: { page: 0, size: 100, sortBy: 'name', sortDirection: 'ASC' }, signal,
+            })).data,
+          }),
         ]);
-        if (controller.signal.aborted) return;
-        const users = usersResult.data?.content ?? usersResult.data;
-        const availableProducts = productsResult.data?.content ?? productsResult.data;
-        setCustomers((Array.isArray(users) ? users : []).filter((u: { role?: string; roles?: string[] }) =>
-          u.role === 'CANDIDATE' || u.roles?.includes('CANDIDATE')
-        ).map((u: { userId?: string; id?: string; name: string; email?: string; cpf?: string; rg?: string; phone?: string; telephone?: string }) => ({
-          id: u.userId ?? u.id ?? '', name: u.name, email: u.email, cpf: u.cpf, rg: u.rg, phone: u.phone ?? u.telephone,
-        })).filter((u: Customer) => !!u.id));
-        setProducts((Array.isArray(availableProducts) ? availableProducts : []).map((p: {
-          id: string; name: string; commercialCode?: string; code?: string;
-          price?: string | number; salePrice?: string | number; sellingPrice?: string | number;
-          prices?: { minimumQuantity: number; unitPrice: number | string }[];
-          colors?: string[]; sizes?: string[]; materials?: string[]; brands?: string[]; models?: string[];
-        }) => ({
-          id: p.id, name: p.name, commercialCode: p.commercialCode ?? p.code,
-          price: num(p.salePrice ?? p.sellingPrice ?? p.price),
-          prices: (p.prices ?? []).map(t => ({ minimumQuantity: t.minimumQuantity, unitPrice: num(t.unitPrice) ?? 0 }))
-            .filter(t => t.minimumQuantity > 0 && t.unitPrice > 0),
-          colors: p.colors ?? [], sizes: p.sizes ?? [], materials: p.materials ?? [], brands: p.brands ?? [], models: p.models ?? [],
-        })));
+        if (!active) return;
+        applyUsers(users);
+        applyProducts(products);
       } catch (e) {
-        if (!controller.signal.aborted && !axios.isCancel(e)) Alert.alert('Erro', 'Não foi possível carregar clientes ou produtos.');
-      } finally { if (!controller.signal.aborted) setLoading(false); }
+        if (active && !axios.isCancel(e)) Alert.alert('Erro', 'Não foi possível carregar clientes ou produtos.');
+      } finally {
+        if (active) setLoading(false);
+      }
     };
     void load();
-    return () => controller.abort();
-  }, []);
+    return () => { active = false; };
+  }, [queryClient]);
 
   const itemsTotal = useMemo(() => form.items.reduce((sum, item) => {
     const price = getUnitPrice(products.find(p => p.id === item.productId), item.quantity) ?? 0;
@@ -233,6 +266,13 @@ export default function NovaVendaScreen() {
           model: item.model.trim() || null,
         })),
       }, { headers: { Authorization: `Bearer ${token}` } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+        queryClient.invalidateQueries({ queryKey: ['movements'] }),
+        queryClient.invalidateQueries({ queryKey: ['movimentacoes'] }),
+        queryClient.invalidateQueries({ queryKey: ['moviments'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+      ]);
       Alert.alert('Sucesso', 'Venda registrada com sucesso!', [{ text: 'OK', onPress: () => router.replace('/vendas') }]);
     } catch (e) {
       const msg = axios.isAxiosError(e) ? e.response?.data?.message : null;

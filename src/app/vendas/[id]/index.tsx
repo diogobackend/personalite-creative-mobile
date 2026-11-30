@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -133,6 +134,7 @@ function asList(data: unknown): Record<string, unknown>[] {
 }
 
 export default function SaleDetailsScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = typeof params.id === 'string' ? params.id : params.id?.[0];
   const [sale, setSale] = useState<Sale | null>(null);
@@ -147,7 +149,9 @@ export default function SaleDetailsScreen() {
 
   const load = useCallback(async (signal: AbortSignal) => {
     if (!id) { setError('Identificador da venda não informado.'); setLoading(false); return; }
-    setLoading(true);
+    const cachedSale = queryClient.getQueryData<Sale>(['sales', 'detail', id]);
+    setLoading(!cachedSale);
+    if (cachedSale) setSale(cachedSale);
     setError(null);
     setCustomer(null);
     setProducts({});
@@ -161,19 +165,40 @@ export default function SaleDetailsScreen() {
       }
       if (signal.aborted) return;
       const config = { signal, headers: { Authorization: `Bearer ${token}` } };
-      const { data: saleData } = await api.get<Sale>(`/sales/${encodeURIComponent(id)}`, config);
+      if (reloadKey > 0) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['sales', 'detail', id], refetchType: 'none' }),
+          queryClient.invalidateQueries({ queryKey: ['users', 'list', { page: 0, size: 100 }], refetchType: 'none' }),
+          queryClient.invalidateQueries({ queryKey: ['products', 'list', { page: 0, size: 100 }], refetchType: 'none' }),
+          queryClient.invalidateQueries({ queryKey: ['movements', 'sale', id], refetchType: 'none' }),
+        ]);
+        if (signal.aborted) return;
+      }
+      const saleData = await queryClient.fetchQuery({
+        queryKey: ['sales', 'detail', id],
+        queryFn: async () => (await api.get<Sale>(`/sales/${encodeURIComponent(id)}`, config)).data,
+      });
       if (signal.aborted) return;
       setSale(saleData);
 
       const [customersResult, productsResult, movementsResult] = await Promise.allSettled([
-        api.get('/users', { ...config, params: { page: 0, size: 100 } }),
-        api.get('/products', { ...config, params: { page: 0, size: 100 } }),
-        api.get<MovementsResponse>('/moviments', { ...config, params: { saleId: id, page: 0, size: 100 } }),
+        queryClient.fetchQuery({
+          queryKey: ['users', 'list', { page: 0, size: 100 }],
+          queryFn: async () => (await api.get('/users', { ...config, params: { page: 0, size: 100 } })).data,
+        }),
+        queryClient.fetchQuery({
+          queryKey: ['products', 'list', { page: 0, size: 100 }],
+          queryFn: async () => (await api.get('/products', { ...config, params: { page: 0, size: 100 } })).data,
+        }),
+        queryClient.fetchQuery({
+          queryKey: ['movements', 'sale', id, { page: 0, size: 100 }],
+          queryFn: async () => (await api.get<MovementsResponse>('/moviments', { ...config, params: { saleId: id, page: 0, size: 100 } })).data,
+        }),
       ]);
       if (signal.aborted) return;
 
       if (customersResult.status === 'fulfilled') {
-        const entries = asList(customersResult.value.data);
+        const entries = asList(customersResult.value);
         const matched = entries.find(entry => (entry.userId ?? entry.id) === saleData.customerId);
         if (matched) {
           setCustomer({
@@ -188,25 +213,28 @@ export default function SaleDetailsScreen() {
       }
       // Consulta por ID como fallback para clientes fora da primeira página.
       if (customersResult.status !== 'fulfilled' ||
-          !asList(customersResult.value.data).some(entry => (entry.userId ?? entry.id) === saleData.customerId)) {
+          !asList(customersResult.value).some(entry => (entry.userId ?? entry.id) === saleData.customerId)) {
         try {
-          const { data } = await api.get<{ userId?: string; id?: string; name: string; cpf?: string; rg?: string; email?: string; phone?: string; telephone?: string }>(
-            '/users/id', { ...config, params: { userId: saleData.customerId } },
-          );
+          const data = await queryClient.fetchQuery({
+            queryKey: ['users', 'detail', saleData.customerId],
+            queryFn: async () => (await api.get<{ userId?: string; id?: string; name: string; cpf?: string; rg?: string; email?: string; phone?: string; telephone?: string }>(
+              '/users/id', { ...config, params: { userId: saleData.customerId } },
+            )).data,
+          });
           if (!signal.aborted) setCustomer({ id: data.userId ?? data.id ?? saleData.customerId, name: data.name,
             cpf: data.cpf, rg: data.rg, email: data.email, phone: data.phone ?? data.telephone });
         } catch { /* Dados auxiliares opcionais. */ }
       }
 
       if (productsResult.status === 'fulfilled') {
-        const entries = asList(productsResult.value.data);
+        const entries = asList(productsResult.value);
         setProducts(Object.fromEntries(entries.filter(x => typeof x.id === 'string').map(entry => [String(entry.id), {
           id: String(entry.id), name: String(entry.name ?? ''),
           code: typeof (entry.code ?? entry.commercialCode) === 'string' ? String(entry.code ?? entry.commercialCode) : null,
         }])));
       }
       if (movementsResult.status === 'fulfilled') {
-        const raw = movementsResult.value.data;
+        const raw = movementsResult.value;
         const entries = (Array.isArray(raw) ? raw : raw.content) ?? [];
         setMovements(entries.filter(m => m.origin === 'SALE' && m.originId === id && m.operation !== 'CREATED')
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
@@ -224,7 +252,7 @@ export default function SaleDetailsScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [id]);
+  }, [id, queryClient, reloadKey]);
 
   useEffect(() => {
     const controller = new AbortController();

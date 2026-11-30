@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -153,6 +154,7 @@ function PrimaryButton({ title, icon, onPress, disabled = false }: { title: stri
 
 type Picker = { title: string; value: string; options: { value: string; label: string }[]; onPick: (value: string) => void } | null;
 export default function VendasScreen() {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Filters>({ ...EMPTY_FILTERS });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY_FILTERS });
   const [advanced, setAdvanced] = useState(false);
@@ -181,14 +183,30 @@ export default function VendasScreen() {
       const params: Record<string, string | number> = { page, size, sortBy, sortDirection };
       (Object.keys(applied) as (keyof Filters)[]).forEach(key => { if (applied[key].trim()) params[key] = applied[key].trim(); });
       const headers = { Authorization: `Bearer ${token}` };
-      const { data } = await api.get<SalesResponse>('/sales', { params, headers, signal });
+      const data = await queryClient.fetchQuery<SalesResponse>({
+        queryKey: ['sales', 'list', params],
+        staleTime: reloadKey > 0 ? 0 : 60_000,
+        queryFn: async ({ signal: querySignal }) => {
+          const response = await api.get<SalesResponse>('/sales', { params, headers, signal: querySignal });
+          return response.data;
+        },
+      });
       if (signal.aborted) return;
       setResult(data);
-      const ids = [...new Set((data.sales ?? []).map(sale => sale.customerId))].filter(id => !customers[id]);
+      const ids = [...new Set((data.sales ?? []).map(sale => sale.customerId))].filter(Boolean);
       if (ids.length) {
         const responses = await Promise.allSettled(ids.map(async userId => {
-          const response = await api.get<{ name: string }>('/users/id', { params: { userId }, headers, signal });
-          return { userId, name: response.data.name };
+          const name = await queryClient.fetchQuery<string>({
+            queryKey: ['users', 'detail', userId],
+            staleTime: reloadKey > 0 ? 0 : 5 * 60_000,
+            queryFn: async ({ signal: querySignal }) => {
+              const response = await api.get<{ name: string }>('/users/id', {
+                params: { userId }, headers, signal: querySignal,
+              });
+              return response.data.name;
+            },
+          });
+          return { userId, name };
         }));
         if (!signal.aborted) setCustomers(previous => ({ ...previous, ...Object.fromEntries(responses.filter((r): r is PromiseFulfilledResult<{ userId: string; name: string }> => r.status === 'fulfilled').map(r => [r.value.userId, r.value.name])) }));
       }
@@ -199,14 +217,12 @@ export default function VendasScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  // customers is intentionally not a dependency: resolving names must not re-fetch sales.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applied, page, size, sortBy, sortDirection]);
+  }, [applied, page, size, sortBy, sortDirection, reloadKey, queryClient]);
   useEffect(() => {
     const controller = new AbortController();
     void fetchSales(controller.signal);
     return () => controller.abort();
-  }, [fetchSales, reloadKey]);
+  }, [fetchSales]);
   const applyFilters = () => { setPage(0); setApplied({ ...draft }); };
   const clearFilters = () => { setDraft({ ...EMPTY_FILTERS }); setApplied({ ...EMPTY_FILTERS }); setPage(0); };
   const quickFilter = (field: keyof Filters, value: string) => {
@@ -230,7 +246,7 @@ export default function VendasScreen() {
     if (route) router.push(route);
     else Alert.alert(label, 'Esta seção ainda não foi implementada no aplicativo mobile.');
   };
-  const logout = async () => { await SecureStore.deleteItemAsync('access_token'); setMenuOpen(false); router.replace('/'); };
+  const logout = async () => { await SecureStore.deleteItemAsync('access_token'); queryClient.clear(); setMenuOpen(false); router.replace('/'); };
   const pickerField = (label: string, value: string, options: { value: string; label: string }[], onPick: (v: string) => void) => (
     <View style={styles.field}><Label>{label}</Label>
       <Pressable style={styles.select} onPress={() => choose(label, value, options, onPick)}>

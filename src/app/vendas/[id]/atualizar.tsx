@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -134,6 +135,7 @@ function Section({ title, children }: { title?: string; children: ReactNode }) {
 }
 
 export default function AtualizarVendaScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const [loading, setLoading] = useState(true);
@@ -177,60 +179,73 @@ export default function AtualizarVendaScreen() {
     setForm(previous => previous ? { ...previous, items: previous.items.map(item => item.key === key ? { ...item, ...patch } : item) } : previous);
   };
 
+  const hydrate = (saleResult: SaleResponse, usersResult: any, productsResult: any) => {
+    const sale = saleResult;
+    const users = usersResult?.content ?? usersResult;
+    const productsPayload = productsResult;
+    const productsData = productsPayload?.content ?? productsPayload?.products ?? productsPayload;
+    setOriginal(sale);
+    setForm({
+      customerId: sale.customerId, hasDeliveryDeadline: !!sale.deliveryDeadline,
+      deliveryDeadline: toBR(dateOnly(sale.deliveryDeadline)), delivered: !!sale.deliveredAt,
+      downPaymentPercentage: String(sale.downPaymentPercentage), paidPercentage: String(sale.paidPercentage),
+      paymentMethod: sale.paymentMethod, observation: sale.observation ?? '',
+      additionalAmount: numeric(sale.additionalAmount).toFixed(2).replace('.', ','),
+      items: (sale.items ?? []).map(mapSaleItem),
+    });
+    setItemsChanged(false);
+    setCustomers((Array.isArray(users) ? users : [])
+      .filter((user: { role?: string; roles?: string[] }) => user.role === 'CANDIDATE' || user.roles?.includes('CANDIDATE'))
+      .map((user: { userId?: string; id?: string; name: string; email?: string; cpf?: string; rg?: string; phone?: string; telephone?: string }) => ({
+        id: user.userId ?? user.id ?? '', name: user.name, email: user.email, cpf: user.cpf,
+        rg: user.rg, phone: user.phone ?? user.telephone,
+      })).filter((user: Customer) => !!user.id));
+    const listedProducts = productList(productsData);
+    const soldProductNames = (sale.items ?? []).flatMap(item => {
+      const name = item.productName ?? item.product?.name ?? item.name;
+      return typeof name === 'string' && name.trim()
+        ? [{ id: item.productId, name: name.trim(), commercialCode: null, price: null, prices: [] }]
+        : [];
+    });
+    setProducts(previous => {
+      const byId = new Map<string, Product>();
+      for (const product of [...previous, ...soldProductNames, ...listedProducts]) byId.set(product.id, product);
+      return [...byId.values()];
+    });
+  };
   useEffect(() => {
     if (!id) { setLoading(false); setError('Venda não identificada.'); return; }
-    const controller = new AbortController();
+    let active = true;
+    const saleKey = ['sales', 'detail', id] as const;
+    const usersKey = ['users', 'list', { page: 0, size: 100 }] as const;
+    const productsKey = ['products', 'list', { page: 0, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }] as const;
+    const cachedSale = queryClient.getQueryData<SaleResponse>(saleKey);
+    const cachedUsers = queryClient.getQueryData(usersKey);
+    const cachedProducts = queryClient.getQueryData(productsKey);
+    if (cachedSale && cachedUsers && cachedProducts) hydrate(cachedSale, cachedUsers, cachedProducts);
+    setLoading(!(cachedSale && cachedUsers && cachedProducts));
+    setError(null);
     const load = async () => {
-      setLoading(true); setError(null);
       try {
         const token = await SecureStore.getItemAsync('access_token');
         if (!token) { router.replace('/'); return; }
         const headers = { Authorization: `Bearer ${token}` };
-        const [saleResult, usersResult, productsResult] = await Promise.all([
-          api.get<SaleResponse>(`/sales/${encodeURIComponent(id)}`, { signal: controller.signal, headers }),
-          api.get('/users', { signal: controller.signal, headers, params: { page: 0, size: 100 } }),
-          api.get('/products', { signal: controller.signal, headers, params: { page: 0, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' } }),
+        const [sale, users, products] = await Promise.all([
+          queryClient.fetchQuery({ queryKey: saleKey, queryFn: async ({ signal }) =>
+            (await api.get<SaleResponse>(`/sales/${encodeURIComponent(id)}`, { headers, signal })).data }),
+          queryClient.fetchQuery({ queryKey: usersKey, queryFn: async ({ signal }) =>
+            (await api.get('/users', { headers, params: { page: 0, size: 100 }, signal })).data }),
+          queryClient.fetchQuery({ queryKey: productsKey, queryFn: async ({ signal }) =>
+            (await api.get('/products', { headers, params: { page: 0, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }, signal })).data }),
         ]);
-        if (controller.signal.aborted) return;
-        const sale = saleResult.data;
-        const users = usersResult.data?.content ?? usersResult.data;
-        const productsPayload = productsResult.data;
-        const productsData = productsPayload?.content ?? productsPayload?.products ?? productsPayload;
-        setOriginal(sale);
-        setForm({
-          customerId: sale.customerId, hasDeliveryDeadline: !!sale.deliveryDeadline,
-          deliveryDeadline: toBR(dateOnly(sale.deliveryDeadline)), delivered: !!sale.deliveredAt,
-          downPaymentPercentage: String(sale.downPaymentPercentage), paidPercentage: String(sale.paidPercentage),
-          paymentMethod: sale.paymentMethod, observation: sale.observation ?? '',
-          additionalAmount: numeric(sale.additionalAmount).toFixed(2).replace('.', ','),
-          items: (sale.items ?? []).map(mapSaleItem),
-        });
-        setItemsChanged(false);
-        setCustomers((Array.isArray(users) ? users : [])
-          .filter((user: { role?: string; roles?: string[] }) => user.role === 'CANDIDATE' || user.roles?.includes('CANDIDATE'))
-          .map((user: { userId?: string; id?: string; name: string; email?: string; cpf?: string; rg?: string; phone?: string; telephone?: string }) => ({
-            id: user.userId ?? user.id ?? '', name: user.name, email: user.email, cpf: user.cpf,
-            rg: user.rg, phone: user.phone ?? user.telephone,
-          })).filter((user: Customer) => !!user.id));
-        const listedProducts = productList(productsData);
-        const soldProductNames = (sale.items ?? []).flatMap(item => {
-          const name = item.productName ?? item.product?.name ?? item.name;
-          return typeof name === 'string' && name.trim()
-            ? [{ id: item.productId, name: name.trim(), commercialCode: null, price: null, prices: [] }]
-            : [];
-        });
-        setProducts(previous => {
-          const byId = new Map<string, Product>();
-          for (const product of [...previous, ...soldProductNames, ...listedProducts]) byId.set(product.id, product);
-          return [...byId.values()];
-        });
+        if (active) hydrate(sale, users, products);
       } catch (cause) {
-        if (!controller.signal.aborted && !axios.isCancel(cause)) setError(parseError(cause, 'Não foi possível carregar a venda.'));
-      } finally { if (!controller.signal.aborted) setLoading(false); }
+        if (active && !axios.isCancel(cause)) setError(parseError(cause, 'Não foi possível carregar a venda.'));
+      } finally { if (active) setLoading(false); }
     };
     void load();
-    return () => controller.abort();
-  }, [id, reloadKey]);
+    return () => { active = false; };
+  }, [id, reloadKey, queryClient]);
 
   const selectedProductIds = useMemo(() => [...new Set((form?.items ?? []).map(item => item.productId).filter(Boolean))].sort().join(','), [form?.items]);
   useEffect(() => {
@@ -243,11 +258,14 @@ export default function AtualizarVendaScreen() {
       await Promise.all(selectedProductIds.split(',').map(async productId => {
         setCharacteristicLoading(prev => ({ ...prev, [productId]: true }));
         try {
-          const response = await api.get(`/products/${encodeURIComponent(productId)}`, {
-            headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+          const productData = await queryClient.fetchQuery({
+            queryKey: ['products', 'detail', productId],
+            queryFn: async ({ signal }) => (await api.get(`/products/${encodeURIComponent(productId)}`, {
+              headers: { Authorization: `Bearer ${token}` }, signal,
+            })).data,
           });
           if (controller.signal.aborted) return;
-          const product = response.data?.product ?? response.data;
+          const product = productData?.product ?? productData;
           if (typeof product?.name !== 'string' || !product.name.trim()) missingNames.add(productId);
           if (typeof product?.name === 'string' && product.name.trim()) {
             setProducts(previous => {
@@ -287,10 +305,12 @@ export default function AtualizarVendaScreen() {
         const auth = { Authorization: `Bearer ${token}` };
         for (let page = 0; page < 20 && missingNames.size && !controller.signal.aborted; page++) {
           try {
-            const { data } = await api.get('/products', {
-              headers: auth,
-              signal: controller.signal,
-              params: { page, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
+            const data = await queryClient.fetchQuery({
+              queryKey: ['products', 'list', { page, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }],
+              queryFn: async ({ signal }) => (await api.get('/products', {
+                headers: auth, signal,
+                params: { page, size: 100, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
+              })).data,
             });
             const batch = productList(data);
             if (!batch.length) break;
@@ -317,7 +337,7 @@ export default function AtualizarVendaScreen() {
     };
     void loadCharacteristics();
     return () => controller.abort();
-  }, [selectedProductIds]);
+  }, [selectedProductIds, queryClient]);
 
   const cartPricesValid = Boolean(form?.items.length && form.items.every(item =>
     validNumber(item.unitPrice) && numeric(item.unitPrice) > 0 &&
@@ -345,7 +365,12 @@ export default function AtualizarVendaScreen() {
     try {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token) return;
-      const { data } = await api.get(`/products/${encodeURIComponent(productId)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const data = await queryClient.fetchQuery({
+        queryKey: ['products', 'detail', productId],
+        queryFn: async ({ signal }) => (await api.get(`/products/${encodeURIComponent(productId)}`, {
+          headers: { Authorization: `Bearer ${token}` }, signal,
+        })).data,
+      });
       const detail = data?.product ?? data;
       const detailTiers: PriceTier[] = Array.isArray(detail.prices) ? detail.prices : [];
       const matching = detailTiers.filter(t => quantity >= t.minimumQuantity).sort((a, b) => b.minimumQuantity - a.minimumQuantity)[0];
@@ -409,6 +434,13 @@ export default function AtualizarVendaScreen() {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token) { router.replace('/'); return; }
       await api.patch(`/sales/${encodeURIComponent(id)}`, changes, { headers: { Authorization: `Bearer ${token}` } });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+        queryClient.invalidateQueries({ queryKey: ['movements'] }),
+        queryClient.invalidateQueries({ queryKey: ['movimentacoes'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+      ]);
       Alert.alert('Sucesso', 'Venda atualizada com sucesso.', [{ text: 'OK', onPress: () => router.replace('/vendas') }]);
     } catch (cause) { Alert.alert('Erro', parseError(cause, 'Não foi possível atualizar a venda.')); }
     finally { setSaving(false); }
@@ -440,7 +472,7 @@ export default function AtualizarVendaScreen() {
         </Pressable>
       </View>
       {loading ? <View style={styles.center}><ActivityIndicator size="large" color={P.gold} /><Text style={styles.mutedText}>Carregando venda...</Text></View>
-        : !form || !original ? <View style={styles.center}><Text style={styles.errorText}>{error ?? 'Venda não encontrada.'}</Text><Pressable onPress={() => setReloadKey(n => n + 1)} style={styles.primary}><Text style={styles.primaryText}>Tentar novamente</Text></Pressable></View>
+        : !form || !original ? <View style={styles.center}><Text style={styles.errorText}>{error ?? 'Venda não encontrada.'}</Text><Pressable onPress={() => { void queryClient.invalidateQueries({ queryKey: ['sales', 'detail', id], refetchType: 'none' }); setReloadKey(n => n + 1); }} style={styles.primary}><Text style={styles.primaryText}>Tentar novamente</Text></Pressable></View>
         : <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.pageHeader}>
             <Pressable disabled={saving} onPress={() => void save()} style={[styles.primary, saving && styles.disabled]}>
