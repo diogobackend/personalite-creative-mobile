@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -274,6 +275,7 @@ function ErrorNotice({ visible, onRetry }: { visible: boolean; onRetry: () => vo
 }
 
 export default function HomeScreen() {
+  const queryClient = useQueryClient();
   const [checkingSession, setCheckingSession] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -292,24 +294,57 @@ export default function HomeScreen() {
   const [exportFormat, setExportFormat] = useState<ReportExportFormat>('PDF');
   const [exportDialog, setExportDialog] = useState<'type' | 'format' | null>(null);
 
-  const loadReports = useCallback(async () => {
+  const loadReports = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     const period = periods();
-    const tasks = [
-      getReportOverview(), getSalesReport(), getExpensesReport(), getTransactionsReport(),
-      getCashFlowReport(), getComparisonReport(period), getRevenueEvolutionReport(evolutionPeriod()),
-    ] as const;
-    const results = await Promise.allSettled(tasks);
+    const evolutionDates = evolutionPeriod();
+    const monthKey = period.startDate;
+    // Cada relatório mantém sua própria chave para aproveitar o cache persistido.
+    const queries = [
+      { key: ['reports', 'home', 'overview', monthKey], fetch: getReportOverview },
+      { key: ['reports', 'home', 'sales', monthKey], fetch: getSalesReport },
+      { key: ['reports', 'home', 'expenses', monthKey], fetch: getExpensesReport },
+      { key: ['reports', 'home', 'transactions', monthKey], fetch: getTransactionsReport },
+      { key: ['reports', 'home', 'cash-flow', monthKey], fetch: getCashFlowReport },
+      { key: ['reports', 'home', 'comparison', period.startDate, period.endDate, period.previousStartDate, period.previousEndDate], fetch: () => getComparisonReport(period) },
+      { key: ['reports', 'home', 'evolution', evolutionDates.startDate, evolutionDates.endDate], fetch: () => getRevenueEvolutionReport(evolutionDates) },
+    ];
+    const assign = <T,>(index: number, setter: (value: T | null) => void, value: unknown) => {
+      if (value !== undefined) setter(value as T);
+    };
+
+    // Mostra imediatamente relatórios já armazenados, sem aguardar a rede.
+    if (!forceRefresh) {
+      const cached = queries.map(({ key }) => queryClient.getQueryData(key));
+      assign(0, setOverview, cached[0]); assign(1, setSales, cached[1]);
+      assign(2, setExpenses, cached[2]); assign(3, setTransactions, cached[3]);
+      assign(4, setCashFlow, cached[4]); assign(5, setComparison, cached[5]);
+      assign(6, setEvolution, cached[6]);
+      if (cached.every(value => value !== undefined)) setLoading(false);
+    } else {
+      await queryClient.invalidateQueries({ queryKey: ['reports', 'home'], refetchType: 'none' });
+    }
+
+    const results = await Promise.allSettled(
+      queries.map(({ key, fetch }) =>
+        queryClient.fetchQuery<ReportOverview | SalesReport | ExpensesReport | ReportTransactions | ReportCashFlow | ReportComparison | ReportRevenueEvolution>({
+          queryKey: key,
+          queryFn: () => fetch(),
+          staleTime: 60_000,
+        })
+      )
+    );
+        
     const labels = ['Visão geral', 'Vendas', 'Despesas', 'Movimentações', 'Fluxo de caixa', 'Comparação', 'Evolução'];
     setFailed(results.flatMap((result, i) => result.status === 'rejected' ? [labels[i]] : []));
-    const assign = <T,>(index: number, setter: (value: T | null) => void) => {
+    const apply = <T,>(index: number, setter: (value: T | null) => void) => {
       const result = results[index];
-      setter(result.status === 'fulfilled' ? result.value as T : null);
+      if (result.status === 'fulfilled') setter(result.value as T);
     };
-    assign(0, setOverview); assign(1, setSales); assign(2, setExpenses);
-    assign(3, setTransactions); assign(4, setCashFlow); assign(5, setComparison); assign(6, setEvolution);
+    apply(0, setOverview); apply(1, setSales); apply(2, setExpenses);
+    apply(3, setTransactions); apply(4, setCashFlow); apply(5, setComparison); apply(6, setEvolution);
     setLoading(false);
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => { void loadReports(); }, [loadReports]);
 
@@ -339,7 +374,11 @@ export default function HomeScreen() {
         const userId = getJwtSubject(token);
         if (userId) {
           try {
-            const { data } = await api.get<{ name: string }>('/users/id', { params: { userId } });
+            const data = await queryClient.fetchQuery({
+              queryKey: ['users', 'detail', userId],
+              queryFn: async () => (await api.get<{ name: string }>('/users/id', { params: { userId } })).data,
+              staleTime: 5 * 60_000,
+            });
             if (active) setUserName(data.name);
           } catch { /* A identificação visual não impede o Dashboard. */ }
         }
@@ -354,13 +393,14 @@ export default function HomeScreen() {
       if (state === 'active') void checkSession();
     });
     return () => { active = false; subscription.remove(); };
-  }, []);
+  }, [queryClient]);
 
   const logout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
     try {
       await SecureStore.deleteItemAsync('access_token');
+      queryClient.clear();
       router.replace('/');
     } finally {
       setLoggingOut(false);
@@ -396,7 +436,7 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void loadReports()} tintColor={COLORS.gold} colors={[COLORS.gold]} />}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void loadReports(true)} tintColor={COLORS.gold} colors={[COLORS.gold]} />}>
         <View style={styles.header}>
           <Pressable onPress={() => setMenuOpen(true)} style={styles.menuButton} accessibilityRole="button" accessibilityLabel="Abrir menu">
             <Ionicons name="menu" size={27} color={COLORS.dark} />
@@ -421,7 +461,7 @@ export default function HomeScreen() {
         <View style={styles.controls}>
           <Pressable
   style={styles.controlButton}
-  onPress={() => void loadReports()}
+  onPress={() => void loadReports(true)}
   disabled={loading}
 >
   <Ionicons name="refresh-outline" size={18} color={COLORS.gold} />
@@ -446,7 +486,7 @@ export default function HomeScreen() {
             <Text style={styles.exportButtonText}>{exporting ? 'Exportando...' : 'Baixar relatório'}</Text>
           </Pressable>
         </View>
-        <ErrorNotice visible={failed.length > 0} onRetry={() => void loadReports()} />
+        <ErrorNotice visible={failed.length > 0} onRetry={() => void loadReports(true)} />
 
         <Section title="Visão geral do negócio" subtitle="Quanto você vendeu, recebeu e teve de resultado">
           <MetricList metrics={populate(overviewMetrics, [overview?.expectedRevenue, overview?.receivedRevenue, overview?.expectedProfit, overview?.realizedProfit])} />

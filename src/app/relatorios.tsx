@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -115,6 +116,7 @@ function Progress({ title, value, color, loading }: { title: string; value: numb
     <View style={s.progressTrack}><View style={[s.progressFill, { width: `${percent}%` as `${number}%`, backgroundColor: color }]}/></View></View>;
 }
 export default function RelatoriosScreen() {
+  const queryClient = useQueryClient();
   const [preset, setPreset] = useState<Preset>('currentMonth');
   const [period, setPeriod] = useState<Period>(() => periodFor('currentMonth'));
   const [startDateText, setStartDateText] = useState(() => displayDate(periodFor('currentMonth').startDate));
@@ -141,36 +143,78 @@ export default function RelatoriosScreen() {
 
   const loadReports = useCallback(async (signal: AbortSignal) => {
     if (!valid) { setLoading(false); setRefreshing(false); return; }
-    setLoading(true);
+
+    const keys = Object.keys(ENDPOINTS) as ReportKey[];
+    const old = previousPeriod(period);
+    const queries = keys.map(key => ({
+      key,
+      queryKey: ['reports', 'period', key, period.startDate, period.endDate,
+        ...(key === 'comparison' ? [old.startDate, old.endDate] : [])],
+      params: key === 'comparison'
+        ? { ...period, previousStartDate: old.startDate, previousEndDate: old.endDate }
+        : period,
+    }));
+
+    // Exibe imediatamente os dados persistidos do período selecionado.
+    const cached: Reports = { ...EMPTY };
+    const pending = queries.filter(({ key, queryKey }) => {
+      const value = queryClient.getQueryData(queryKey);
+      if (value === undefined) return true;
+      (cached as Record<ReportKey, unknown>)[key] = value;
+      return false;
+    });
+    setReports(cached);
+    setFailed([]);
+    setLoading(pending.length > 0);
+
     try {
       const token = await SecureStore.getItemAsync('access_token');
-      if (!token || token === 'null' || token === 'undefined') { router.replace('/'); return; }
-      const headers = { Authorization: `Bearer ${token}` };
-      const keys = Object.keys(ENDPOINTS) as ReportKey[];
-      const old = previousPeriod(period);
-      const results = await Promise.allSettled(keys.map(key => api.get(ENDPOINTS[key], {
-        headers, signal, params: key === 'comparison'
-          ? { ...period, previousStartDate: old.startDate, previousEndDate: old.endDate }
-          : period,
-      })));
       if (signal.aborted) return;
-      const data: Reports = { ...EMPTY };
+      if (!token || token === 'null' || token === 'undefined') {
+        queryClient.clear();
+        router.replace('/');
+        return;
+      }
+      const headers = { Authorization: `Bearer ${token}` };
+      const results = await Promise.allSettled(queries.map(({ key, queryKey, params }) =>
+        queryClient.fetchQuery({
+          queryKey,
+          queryFn: async ({ signal: querySignal }) => (await api.get(ENDPOINTS[key], {
+            headers, params, signal: querySignal,
+          })).data,
+          staleTime: 60_000,
+        }),
+      ));
+      if (signal.aborted) return;
+
+      const data: Reports = { ...cached };
       const errors: ReportKey[] = [];
       results.forEach((item, index) => {
         const key = keys[index];
-        if (item.status === 'fulfilled') (data as Record<ReportKey, unknown>)[key] = item.value.data;
+        if (item.status === 'fulfilled') (data as Record<ReportKey, unknown>)[key] = item.value;
         else errors.push(key);
       });
-      setReports(data); setFailed(errors);
+      setReports(data);
+      setFailed(errors);
       if (results.every(item => item.status === 'rejected')) {
         const authFailure = results.some(item => item.status === 'rejected' && axios.isAxiosError(item.reason) && item.reason.response?.status === 401);
-        if (authFailure) { await SecureStore.deleteItemAsync('access_token'); router.replace('/'); }
+        if (authFailure) {
+          await SecureStore.deleteItemAsync('access_token');
+          queryClient.clear();
+          router.replace('/');
+        }
       }
     } catch (error) {
-      if (!signal.aborted && !axios.isCancel(error)) { setReports(EMPTY); setFailed(Object.keys(ENDPOINTS) as ReportKey[]); }
-    } finally { if (!signal.aborted) { setLoading(false); setRefreshing(false); } }
-  }, [period.startDate, period.endDate, valid]);
-  useEffect(() => { const controller = new AbortController(); void loadReports(controller.signal); return () => controller.abort(); }, [loadReports, reload]);
+      if (!signal.aborted && !axios.isCancel(error)) setFailed(keys);
+    } finally {
+      if (!signal.aborted) { setLoading(false); setRefreshing(false); }
+    }
+  }, [period.startDate, period.endDate, valid, queryClient]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadReports(controller.signal);
+    return () => controller.abort();
+  }, [loadReports, reload]);
   const downloadReport = async () => {
     if (exporting || !valid) return;
     setExporting(true);
@@ -182,7 +226,11 @@ export default function RelatoriosScreen() {
       setExporting(false);
     }
   };
-  const refresh = () => { if (loading || !valid) return; setRefreshing(true); setReload(v => v + 1); };
+  const refresh = () => {
+    if (loading || !valid) return;
+    setRefreshing(true);
+    void queryClient.invalidateQueries({ queryKey: ['reports'], refetchType: 'none' }).then(() => setReload(v => v + 1));
+  };
   const choosePreset = (next: Preset) => {
     setPreset(next);
     if (next !== 'custom') {
@@ -216,7 +264,7 @@ export default function RelatoriosScreen() {
     if (!route) { Alert.alert(label ?? 'Página', 'Esta seção ainda não foi implementada no aplicativo mobile.'); return; }
     if (route !== '/relatorios') router.push(route as never);
   };
-  const logout = async () => { setMenuOpen(false); await SecureStore.deleteItemAsync('access_token'); router.replace('/'); };
+  const logout = async () => { setMenuOpen(false); await SecureStore.deleteItemAsync('access_token'); queryClient.clear(); router.replace('/'); };
   const evolution = reports.evolution?.months ?? [];
   const maxRevenue = Math.max(1, ...evolution.map(item => Number(item.revenue) || 0));
   const transactions = reports.transactions?.transactions?.slice(0, 10) ?? [];

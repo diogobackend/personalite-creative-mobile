@@ -1,21 +1,23 @@
 import { Ionicons } from '@expo/vector-icons';
+import axios from 'axios';
 import { useRouter } from 'expo-router';
 import { useState, type ComponentProps } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { api } from '../lib/api';
 
 type FormKey =
   | 'name'
@@ -120,14 +122,16 @@ export default function CadastroScreen() {
   const [form, setForm] = useState<RegisterForm>(INITIAL_FORM);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [showPassword, setShowPassword] = useState(false);
-  const [isRegistering] = useState(false);
+  const [isRegistering, setIsRegistering] = useState(false);
 
   function update(key: FormKey, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
   }
 
-  function submit() {
+  async function submit() {
+    if (isRegistering) return;
+
     const nextErrors = validate(form);
     setErrors(nextErrors);
 
@@ -136,8 +140,43 @@ export default function CadastroScreen() {
       return;
     }
 
-    // Integração com userService.register ficará para a etapa de conexão com o backend.
-    Alert.alert('Cadastro validado', 'Os dados estão válidos. Falta integrar o serviço de cadastro do backend.');
+    setIsRegistering(true);
+    try {
+      const payload = {
+        name: form.name.trim(),
+        email: form.email.trim(),
+        login: form.login.trim(),
+        password: form.password,
+        cpf: form.cpf.trim() || null,
+        rg: form.rg.trim() || null,
+        phone: form.phone.trim() || null,
+        birthDate: form.birthDate.trim() || null,
+        address: form.address.trim() || null,
+      };
+
+      await api.post('/users', payload);
+      Alert.alert('Cadastro realizado', 'Conta criada com sucesso. Faça login para continuar.', [
+        { text: 'Entrar', onPress: () => router.replace('/') },
+      ]);
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        const message: unknown = error.response?.data?.message;
+        const description = typeof message === 'string' && message.trim()
+          ? message
+          : error.response?.status === 409
+            ? 'Já existe uma conta com estes dados.'
+            : error.response?.status === 400
+              ? 'Os dados informados foram recusados pelo servidor.'
+              : error.response
+                ? `Não foi possível criar a conta (HTTP ${error.response.status}).`
+                : 'Não foi possível conectar ao servidor.';
+        Alert.alert('Erro ao criar conta', description);
+      } else {
+        Alert.alert('Erro ao criar conta', 'Ocorreu um erro inesperado.');
+      }
+    } finally {
+      setIsRegistering(false);
+    }
   }
 
   function field(key: FormKey, label: string, placeholder: string, options: InputOptions = {}) {
@@ -268,7 +307,7 @@ export default function CadastroScreen() {
               })}
 
               <Pressable
-                onPress={submit}
+                onPress={() => void submit()}
                 disabled={isRegistering}
                 style={({ pressed }) => [styles.submitButton, pressed && styles.buttonPressed]}
               >

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -179,6 +180,7 @@ function Metric({ label, value, icon }: { label: string; value: string; icon: Ic
   </View>;
 }
 export default function MovimentacoesScreen() {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Filters>({ ...EMPTY });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY });
   const [advanced, setAdvanced] = useState(false);
@@ -214,6 +216,10 @@ export default function MovimentacoesScreen() {
   const choose = (title: string, value: string, options: Option[], select: (v: string) => void) =>
     setPicker({ title, value, options, select });
   const activeCount = useMemo(() => Object.values(applied).filter(Boolean).length, [applied]);
+  const refreshMovements = () => {
+    void queryClient.invalidateQueries({ queryKey: ['movements'], refetchType: 'none' });
+    setReloadKey(n => n + 1);
+  };
   const fetchMovements = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     setError(null);
@@ -223,6 +229,7 @@ export default function MovimentacoesScreen() {
         if (!signal.aborted) router.replace('/');
         return;
       }
+      if (signal.aborted) return;
       const headers = { Authorization: `Bearer ${token}` };
       const params: Record<string, string | number> = { page, size, sortBy, sortDirection };
       (Object.keys(applied) as (keyof Filters)[]).forEach(key => {
@@ -231,32 +238,67 @@ export default function MovimentacoesScreen() {
         params[key] = key === 'createdFrom' || key === 'createdTo'
           ? apiDate(value, key === 'createdTo') : value;
       });
-      const { data } = await api.get<MovementPage>('/moviments', { params, headers, signal });
+      const search = new URLSearchParams();
+      Object.entries(params).sort(([a], [b]) => a.localeCompare(b)).forEach(([key, value]) => search.set(key, String(value)));
+      const listKey = ['movements', 'list', search.toString()] as const;
+      const cached = queryClient.getQueryData<MovementPage>(listKey);
+      if (cached && !signal.aborted) setResult(cached);
+      const data = await queryClient.fetchQuery({
+        queryKey: listKey,
+        queryFn: async ({ signal: requestSignal }) => {
+          const response = await api.get<MovementPage>('/moviments', { params, headers, signal: requestSignal });
+          return response.data;
+        },
+      });
       if (signal.aborted) return;
       setResult(data);
-      setDetails({});
-      // Consultas opcionais não devem prejudicar o histórico principal.
-      // Usa cliente/produto/despesa apenas uma vez para cada origem distinta.
-      const extraApi = axios.create({ baseURL: api.defaults.baseURL, headers });
+
+      // Consultas auxiliares são independentes e reutilizam o cache por origem.
       const unique = [...new Map((data.content ?? []).map(m => [`${m.origin}:${m.originId}`, m])).values()];
       const settled = await Promise.allSettled(unique.map(async (movement): Promise<[string, Detail]> => {
-        if (movement.origin === 'EXPENSE') {
-          const { data: expense } = await extraApi.get<{ name: string }>(`/expenses/${encodeURIComponent(movement.originId)}`, { signal });
-          return [movement.originId, { name: expense.name ?? 'Despesa', customer: '', additionalProducts: 0 }];
-        }
-        const { data: sale } = await extraApi.get<{
-          customerId: string; items?: { productId: string }[]
-        }>(`/sales/${encodeURIComponent(movement.originId)}`, { signal });
-        const first = sale.items?.[0];
-        const [product, customer] = await Promise.allSettled([
-          first ? extraApi.get<{ name: string }>(`/products/${encodeURIComponent(first.productId)}`, { signal }) : Promise.resolve(null),
-          extraApi.get<{ name: string }>('/users/id', { params: { userId: sale.customerId }, signal }),
-        ]);
-        return [movement.originId, {
-          name: product.status === 'fulfilled' ? product.value?.data?.name ?? 'Produto indisponível' : 'Produto indisponível',
-          customer: customer.status === 'fulfilled' ? customer.value.data.name : 'Cliente indisponível',
-          additionalProducts: Math.max(0, (sale.items?.length ?? 0) - 1),
-        }];
+        const detail = await queryClient.fetchQuery({
+          queryKey: ['movements', 'detail', movement.origin, movement.originId],
+          staleTime: 60_000,
+          queryFn: async () => {
+            if (movement.origin === 'EXPENSE') {
+              const expense = await queryClient.fetchQuery({
+                queryKey: ['expenses', 'detail', movement.originId],
+                queryFn: async ({ signal: requestSignal }) => (await api.get<{ name: string }>(
+                  `/expenses/${encodeURIComponent(movement.originId)}`, { signal: requestSignal, headers },
+                )).data,
+              });
+              return { name: expense.name ?? 'Despesa', customer: '', additionalProducts: 0 };
+            }
+            const sale = await queryClient.fetchQuery({
+              queryKey: ['sales', 'detail', movement.originId],
+              queryFn: async ({ signal: requestSignal }) => (await api.get<{
+                customerId: string; items?: { productId: string }[]
+              }>(`/sales/${encodeURIComponent(movement.originId)}`, { signal: requestSignal, headers })).data,
+            });
+            const first = sale.items?.[0];
+            const [product, customer] = await Promise.allSettled([
+              first ? queryClient.fetchQuery({
+                queryKey: ['products', 'detail', first.productId],
+                queryFn: async ({ signal: requestSignal }) => (await api.get<{ name: string }>(
+                  `/products/${encodeURIComponent(first.productId)}`, { signal: requestSignal, headers },
+                )).data,
+              }) : Promise.resolve(null),
+              queryClient.fetchQuery({
+                queryKey: ['users', 'detail', sale.customerId],
+                staleTime: 5 * 60_000,
+                queryFn: async ({ signal: requestSignal }) => (await api.get<{ name: string }>(
+                  '/users/id', { params: { userId: sale.customerId }, signal: requestSignal, headers },
+                )).data,
+              }),
+            ]);
+            return {
+              name: product.status === 'fulfilled' ? product.value?.name ?? 'Produto indisponível' : 'Produto indisponível',
+              customer: customer.status === 'fulfilled' ? customer.value.name : 'Cliente indisponível',
+              additionalProducts: Math.max(0, (sale.items?.length ?? 0) - 1),
+            };
+          },
+        });
+        return [movement.originId, detail];
       }));
       if (!signal.aborted) {
         setDetails(Object.fromEntries(settled.filter((item): item is PromiseFulfilledResult<[string, Detail]> => item.status === 'fulfilled').map(item => item.value)));
@@ -267,12 +309,13 @@ export default function MovimentacoesScreen() {
       setError(errorMessage(e));
       if (axios.isAxiosError(e) && e.response?.status === 401) {
         await SecureStore.deleteItemAsync('access_token');
+        queryClient.clear();
         router.replace('/');
       }
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [applied, page, size, sortBy, sortDirection]);
+  }, [applied, page, size, sortBy, sortDirection, queryClient]);
   useEffect(() => {
     const controller = new AbortController();
     void fetchMovements(controller.signal);
@@ -313,6 +356,7 @@ export default function MovimentacoesScreen() {
   async function logout() {
     setMenuOpen(false);
     await SecureStore.deleteItemAsync('access_token');
+    queryClient.clear();
     router.replace('/');
   }
   const selectField = (label: string, value: string, options: Option[], onPick: (v: string) => void) =>
@@ -330,12 +374,12 @@ export default function MovimentacoesScreen() {
           <Ionicons name="menu-outline" size={27} color={COLORS.ink} />
         </Pressable>
         <Text style={s.topbarTitle}>Movimentações Financeiras</Text>
-        <Pressable onPress={() => setReloadKey(n => n + 1)} style={s.topbarButton} accessibilityLabel="Atualizar movimentações">
+        <Pressable onPress={refreshMovements} style={s.topbarButton} accessibilityLabel="Atualizar movimentações">
           <Ionicons name="refresh-outline" size={21} color={COLORS.gold} />
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setReloadKey(n => n + 1); }} colors={[COLORS.gold]} tintColor={COLORS.gold} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); refreshMovements(); }} colors={[COLORS.gold]} tintColor={COLORS.gold} />}>
         <View style={s.metrics}>
           <Metric label="Entradas" value={money(pageSummary.entries)} icon="arrow-down-circle-outline" />
           <Metric label="Saídas" value={money(pageSummary.exits)} icon="arrow-up-circle-outline" />
@@ -391,9 +435,9 @@ export default function MovimentacoesScreen() {
             ], v => { setSortDirection(v); setPage(0); })}</View>
             <View style={s.column}>{selectField('Por página', String(size), [10, 20, 50, 100].map(n => ({ value: String(n), label: String(n) })), v => { setSize(Number(v)); setPage(0); })}</View>
           </View>
-          <View style={s.refreshRow}><Button secondary label="Atualizar" icon="refresh-outline" disabled={loading} onPress={() => setReloadKey(n => n + 1)} /></View>
+          <View style={s.refreshRow}><Button secondary label="Atualizar" icon="refresh-outline" disabled={loading} onPress={refreshMovements} /></View>
           {loading ? <View style={s.feedback}><ActivityIndicator size="large" color={COLORS.gold} /><Text style={s.helper}>Carregando...</Text></View>
-            : error ? <View style={s.feedback}><Text style={s.error}>{error}</Text><Button secondary label="Tentar novamente" onPress={() => setReloadKey(n => n + 1)} /></View>
+            : error ? <View style={s.feedback}><Text style={s.error}>{error}</Text><Button secondary label="Tentar novamente" onPress={refreshMovements} /></View>
             : movements.length === 0 ? <Text style={s.empty}>Nenhuma movimentação encontrada.</Text>
             : movements.map((item, index) => {
               const entry = item.direction === 'IN';

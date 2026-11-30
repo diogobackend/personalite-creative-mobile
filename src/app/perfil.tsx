@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -133,6 +134,7 @@ function Action({ label, icon, onPress, disabled = false, secondary = false }: {
 }
 
 export default function PerfilScreen() {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [form, setForm] = useState<FormData>(EMPTY);
   const [editing, setEditing] = useState(false);
@@ -161,15 +163,26 @@ export default function PerfilScreen() {
     setCalendarOpen(true);
   };
 
-  const loadUser = useCallback(async () => {
+  const loadUser = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setLoadError(null);
     try {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token) { router.replace('/'); return; }
       const userId = getUserIdFromToken(token);
-      const { data } = await api.get<User>('/users/id', {
-        params: { userId }, headers: { Authorization: `Bearer ${token}` },
+      const queryKey = ['users', 'detail', userId] as const;
+      if (forceRefresh) {
+        await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+      }
+      const data = await queryClient.fetchQuery<User>({
+        queryKey,
+        queryFn: async ({ signal }) => {
+          const response = await api.get<User>('/users/id', {
+            params: { userId }, headers: { Authorization: `Bearer ${token}` }, signal,
+          });
+          return response.data;
+        },
+        staleTime: 5 * 60 * 1000,
       });
       setUser(data);
       setForm(toForm(data));
@@ -179,7 +192,7 @@ export default function PerfilScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => { void loadUser(); }, [loadUser]);
 
@@ -212,7 +225,8 @@ export default function PerfilScreen() {
       const token = await SecureStore.getItemAsync('access_token');
       if (!token) { router.replace('/'); return; }
       await api.patch(`/users/${user.userId}`, payload, { headers: { Authorization: `Bearer ${token}` } });
-      await loadUser();
+      await queryClient.invalidateQueries({ queryKey: ['users'], refetchType: 'none' });
+      await loadUser(true);
       setEditing(false);
       Alert.alert('Sucesso', 'Perfil atualizado com sucesso.');
     } catch (error) {
@@ -253,6 +267,7 @@ export default function PerfilScreen() {
       await api.patch(`/users/${user.userId}`, { password: newPassword }, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      await queryClient.invalidateQueries({ queryKey: ['users'], refetchType: 'none' });
       resetPasswords();
       Alert.alert('Sucesso', 'Senha atualizada com sucesso.');
     } catch (error) {
@@ -263,6 +278,7 @@ export default function PerfilScreen() {
   async function logout() {
     setMenuOpen(false);
     await SecureStore.deleteItemAsync('access_token');
+    queryClient.clear();
     router.replace('/');
   }
 
@@ -306,16 +322,16 @@ export default function PerfilScreen() {
           <Ionicons name="menu-outline" size={27} color={C.ink} />
         </Pressable>
         <Text style={s.topbarTitle}>Meu Perfil</Text>
-        <Pressable style={s.iconButton} onPress={() => void loadUser()} accessibilityLabel="Atualizar perfil" disabled={loading || saving}>
+        <Pressable style={s.iconButton} onPress={() => void loadUser(true)} accessibilityLabel="Atualizar perfil" disabled={loading || saving}>
           <Ionicons name="refresh-outline" size={22} color={C.gold} />
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void loadUser(); }} tintColor={C.gold} colors={[C.gold]} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void loadUser(true); }} tintColor={C.gold} colors={[C.gold]} />}>
         {loading && !user ? <View style={s.feedback}><ActivityIndicator size="large" color={C.gold} /></View>
           : !user ? <View style={s.feedback}>
             <Text style={s.error}>{loadError ?? 'Não foi possível carregar o perfil.'}</Text>
-            <Action label="Tentar novamente" icon="refresh-outline" onPress={() => void loadUser()} />
+            <Action label="Tentar novamente" icon="refresh-outline" onPress={() => void loadUser(true)} />
           </View> : <>
             <View style={s.actions}>
               {editing && <Action label="Cancelar" icon="close-outline" onPress={cancelEditing} disabled={saving} secondary />}

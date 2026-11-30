@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -27,6 +28,8 @@ const GROUPS: { type: CategoryType; title: string; icon: IconName; tint: string;
   { type: 'INVENTORY', title: 'Estoque', icon: 'layers-outline', tint: '#f0fdf4', border: '#bbf7d0', header: '#dcfce7' },
   { type: 'EXPENSE', title: 'Despesas', icon: 'receipt-outline', tint: '#fffbeb', border: '#fde68a', header: '#fef3c7' },
 ];
+const CATEGORY_QUERY_KEY = ['categories', 'list'] as const;
+
 const LABELS: Record<CategoryType, string> = { PRODUCT: 'Produtos', INVENTORY: 'Estoque', EXPENSE: 'Despesas' };
 const MENU_ITEMS: { label: string; icon: IconName; url?: '/home' | '/produtos' | '/categorias' | '/vendas' | '/movimentacoes' | '/clientes' | '/estoque' | '/despesas' | '/relatorios' }[] = [
   { label: 'Visão geral', icon: 'grid-outline', url: '/home' },
@@ -74,8 +77,9 @@ function Label({ children }: { children: ReactNode }) {
 }
 
 export default function CategoriasScreen() {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const [categories, setCategories] = useState<Category[]>(() => queryClient.getQueryData<Category[]>(CATEGORY_QUERY_KEY) ?? []);
+  const [loading, setLoading] = useState(() => !queryClient.getQueryData<Category[]>(CATEGORY_QUERY_KEY));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -91,27 +95,49 @@ export default function CategoriasScreen() {
   const [viewTarget, setViewTarget] = useState<Category | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const invalidateRelated = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['categories'], refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: ['products'], refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: ['inventory'], refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: ['expenses'], refetchType: 'none' }),
+    ]);
+  }, [queryClient]);
+
+  const refreshCategories = useCallback((pull = false) => {
+    if (pull) setRefreshing(true);
+    void queryClient.invalidateQueries({ queryKey: ['categories'], refetchType: 'none' });
+    setReloadKey(n => n + 1);
+  }, [queryClient]);
+
   const loadCategories = useCallback(async (signal: AbortSignal) => {
-    setLoading(true);
+    const cached = queryClient.getQueryData<Category[]>(CATEGORY_QUERY_KEY);
+    setLoading(!cached);
     setLoadError(null);
     try {
-      const headers = await authHeaders();
-      if (signal.aborted) return;
-      const { data } = await api.get<CategoryResponse>('/categories', { headers, signal });
-      const items = Array.isArray(data) ? data : data?.content;
-      if (!Array.isArray(items)) throw new Error('Formato inesperado da listagem de categorias.');
+      const items = await queryClient.fetchQuery({
+        queryKey: CATEGORY_QUERY_KEY,
+        queryFn: async ({ signal: querySignal }) => {
+          const headers = await authHeaders();
+          const { data } = await api.get<CategoryResponse>('/categories', { headers, signal: querySignal });
+          const result = Array.isArray(data) ? data : data?.content;
+          if (!Array.isArray(result)) throw new Error('Formato inesperado da listagem de categorias.');
+          return result;
+        },
+      });
       if (!signal.aborted) setCategories(items);
     } catch (error) {
       if (signal.aborted || axios.isCancel(error)) return;
       if (axios.isAxiosError(error) && error.response?.status === 401) {
         await SecureStore.deleteItemAsync('access_token');
+        queryClient.clear();
         router.replace('/');
       }
       if (!signal.aborted) setLoadError(errorMessage(error, 'listar categorias'));
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,7 +165,10 @@ export default function CategoriasScreen() {
     try {
       const headers = await authHeaders();
       const { data } = await api.post<Category>('/categories', { name: normalized, type }, { headers });
-      setCategories(previous => [...previous.filter(item => item.id !== data.id), data]);
+      const updated = queryClient.setQueryData<Category[]>(CATEGORY_QUERY_KEY,
+        previous => [...(previous ?? categories).filter(item => item.id !== data.id), data]);
+      setCategories(updated ?? []);
+      await invalidateRelated();
       setName('');
       Alert.alert('Sucesso', 'Categoria cadastrada com sucesso.');
     } catch (error) {
@@ -161,7 +190,10 @@ export default function CategoriasScreen() {
     try {
       const headers = await authHeaders();
       const { data } = await api.patch<Category>(`/categories/${encodeURIComponent(category.id)}`, { name: normalized }, { headers });
-      setCategories(previous => previous.map(item => item.id === category.id ? data : item));
+      const updated = queryClient.setQueryData<Category[]>(CATEGORY_QUERY_KEY,
+        previous => (previous ?? categories).map(item => item.id === category.id ? data : item));
+      setCategories(updated ?? []);
+      await invalidateRelated();
       setEditingId(null);
       Alert.alert('Sucesso', 'Categoria atualizada com sucesso.');
     } catch (error) {
@@ -176,7 +208,10 @@ export default function CategoriasScreen() {
     try {
       const headers = await authHeaders();
       await api.delete(`/categories/${encodeURIComponent(target.id)}`, { headers });
-      setCategories(previous => previous.filter(item => item.id !== target.id));
+      const updated = queryClient.setQueryData<Category[]>(CATEGORY_QUERY_KEY,
+        previous => (previous ?? categories).filter(item => item.id !== target.id));
+      setCategories(updated ?? []);
+      await invalidateRelated();
       if (editingId === target.id) setEditingId(null);
       setDeleteTarget(null);
       Alert.alert('Sucesso', 'Categoria excluída com sucesso.');
@@ -189,6 +224,7 @@ export default function CategoriasScreen() {
   async function logout() {
     setMenuOpen(false);
     await SecureStore.deleteItemAsync('access_token');
+    queryClient.clear();
     router.replace('/');
   }
 
@@ -214,14 +250,14 @@ export default function CategoriasScreen() {
           <Ionicons name="menu-outline" size={27} color={PALETTE.dark} />
         </Pressable>
         <SafeText style={styles.topbarTitle}>Categorias</SafeText>
-        <Pressable accessibilityLabel="Atualizar categorias" onPress={() => setReloadKey(n => n + 1)} style={styles.menuButton}>
+        <Pressable accessibilityLabel="Atualizar categorias" onPress={() => refreshCategories()} style={styles.menuButton}>
           <Ionicons name="refresh-outline" size={21} color={PALETTE.gold} />
         </Pressable>
       </View>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setReloadKey(n => n + 1); }} colors={[PALETTE.gold]} tintColor={PALETTE.gold} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => refreshCategories(true)} colors={[PALETTE.gold]} tintColor={PALETTE.gold} />}
       >
         <SafeText style={styles.heading}>Gerenciar categorias</SafeText>
         <SafeText style={styles.subtitle}>Cadastre, consulte, edite e exclua categorias nesta página.</SafeText>
@@ -259,7 +295,7 @@ export default function CategoriasScreen() {
 
         {loadError && <View style={styles.errorCard}>
           <SafeText style={styles.errorText}>{loadError}</SafeText>
-          <Pressable onPress={() => setReloadKey(n => n + 1)}><SafeText style={styles.linkText}>Tentar novamente</SafeText></Pressable>
+          <Pressable onPress={() => refreshCategories()}><SafeText style={styles.linkText}>Tentar novamente</SafeText></Pressable>
         </View>}
 
         {GROUPS.filter(group => filterType === 'ALL' || filterType === group.type).map(group => {

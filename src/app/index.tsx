@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
-import axios from 'axios';
-import { authService } from '../services/auth-service';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { authService } from '../services/auth-service';
 
 const COLORS = {
   background: '#f8f6f2',
@@ -37,6 +38,7 @@ function hasExpired(token: string) {
 }
 
 export default function LoginScreen() {
+  const queryClient = useQueryClient();
   const [checkingSession, setCheckingSession] = useState(true);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -53,14 +55,17 @@ export default function LoginScreen() {
           router.replace('/home');
           return;
         }
-        if (token && hasExpired(token)) await SecureStore.deleteItemAsync('access_token');
+        if (token && hasExpired(token)) {
+          await SecureStore.deleteItemAsync('access_token');
+          queryClient.clear();
+        }
       } finally {
         if (active) setCheckingSession(false);
       }
     };
     void restoreSession();
     return () => { active = false; };
-  }, []);
+  }, [queryClient]);
 
   async function handleSubmit() {
     const nextErrors = {
@@ -77,6 +82,8 @@ export default function LoginScreen() {
         ...(identifier.includes('@') ? { email: identifier } : { login: identifier }),
         password,
       });
+      // Impede que uma nova conta visualize dados persistidos de outra sessão.
+      queryClient.clear();
       router.replace('/home');
     } catch (error) {
       if (!axios.isAxiosError(error)) {
