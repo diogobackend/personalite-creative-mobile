@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -106,6 +107,7 @@ function Button({ title, icon, onPress, secondary = false, disabled = false }: {
 }
 
 export default function VisualizarEstoqueScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const [item, setItem] = useState<Inventory | null>(null);
@@ -143,22 +145,31 @@ export default function VisualizarEstoqueScreen() {
       if (!token || token === 'undefined' || token === 'null') { if (!signal.aborted) router.replace('/'); return; }
       const headers = { Authorization: `Bearer ${token}` };
       const result = await Promise.allSettled([
-        api.get<Inventory>(`/inventory/${encodeURIComponent(id)}`, { headers, signal }),
+        queryClient.fetchQuery({
+          queryKey: ['inventory', 'detail', id],
+          queryFn: async ({ signal: querySignal }) => (await api.get<Inventory>(`/inventory/${encodeURIComponent(id)}`, { headers, signal: querySignal })).data,
+        }),
         (async () => {
-          const first = await api.get<ExpensePage>('/expenses', { params: { page: 0, size: 100 }, headers, signal });
-          const pages = first.data.totalPages;
+          const getExpensePage = (page: number) => queryClient.fetchQuery({
+            queryKey: ['expenses', 'list', { page, size: 100 }],
+            queryFn: async ({ signal: querySignal }) => (await api.get<ExpensePage>('/expenses', {
+              params: { page, size: 100 }, headers, signal: querySignal,
+            })).data,
+          });
+          const first = await getExpensePage(0);
+          const pages = first.totalPages;
           if (!Number.isInteger(pages) || pages < 0) throw new Error('Paginação de despesas inválida.');
-          const all = [...first.data.content];
+          const all = [...first.content];
           for (let page = 1; page < pages; page++) {
             if (signal.aborted) return all;
-            const response = await api.get<ExpensePage>('/expenses', { params: { page, size: 100 }, headers, signal });
-            all.push(...response.data.content);
+            const response = await getExpensePage(page);
+            all.push(...response.content);
           }
           return all.filter(expense => expense.inventoryId === id);
         })(),
       ]);
       if (signal.aborted) return;
-      if (result[0].status === 'fulfilled') setItem(result[0].value.data);
+      if (result[0].status === 'fulfilled') setItem(result[0].value);
       else { setItem(null); setError(getError(result[0].reason, 'Não foi possível consultar o item.')); }
       if (result[1].status === 'fulfilled') setExpenses(result[1].value);
       else { setExpenses([]); setExpenseError(getError(result[1].reason, 'Não foi possível carregar o histórico de compras.')); }
@@ -168,7 +179,16 @@ export default function VisualizarEstoqueScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setLoadingExpenses(false); setRefreshing(false); }
     }
-  }, [id]);
+  }, [id, queryClient]);
+
+  const refreshData = async (pullToRefresh = false) => {
+    if (pullToRefresh) setRefreshing(true);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['inventory', 'detail', id] }),
+      queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+    ]);
+    setReloadKey(key => key + 1);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -210,18 +230,18 @@ export default function VisualizarEstoqueScreen() {
 
   return <SafeAreaView style={s.safe} edges={['top', 'bottom']}>
     <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setReloadKey(k => k + 1); }} colors={[C.gold]} tintColor={C.gold} />}>
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void refreshData(true); }} colors={[C.gold]} tintColor={C.gold} />}>
       <View style={s.header}>
         <Pressable onPress={() => setMenuOpen(true)} style={s.headerIcon} accessibilityLabel="Abrir menu"><Ionicons name="menu-outline" size={26} color={C.ink} /></Pressable>
         <SafeText style={s.headerTitle}>Visualizar estoque</SafeText>
-        <Pressable onPress={() => setReloadKey(k => k + 1)} style={s.headerIcon} accessibilityLabel="Atualizar"><Ionicons name="refresh-outline" size={21} color={C.gold} /></Pressable>
+        <Pressable onPress={() => { void refreshData(); }} style={s.headerIcon} accessibilityLabel="Atualizar"><Ionicons name="refresh-outline" size={21} color={C.gold} /></Pressable>
       </View>
       <View style={s.headerActions}>
         <Button secondary icon="arrow-back" title="Voltar ao estoque" onPress={() => go('/estoque')} />
         {!!item && !loading && <Button icon="pencil-outline" title="Editar item" onPress={() => go(`/estoque/${item.id}/editar`)} />}
       </View>
       {loading ? <View style={s.feedback}><ActivityIndicator color={C.gold} size="large" /><SafeText style={s.muted}>Carregando item...</SafeText></View>
-        : error ? <View style={s.feedback}><Ionicons name="cube-outline" size={35} color={C.gold} /><SafeText style={s.error}>{error}</SafeText><Button secondary icon="refresh-outline" title="Tentar novamente" onPress={() => setReloadKey(k => k + 1)} /></View>
+        : error ? <View style={s.feedback}><Ionicons name="cube-outline" size={35} color={C.gold} /><SafeText style={s.error}>{error}</SafeText><Button secondary icon="refresh-outline" title="Tentar novamente" onPress={() => { void refreshData(); }} /></View>
         : item ? <>
           <View style={s.itemCard}>
             <SafeText style={s.itemName}>{item.name}</SafeText>

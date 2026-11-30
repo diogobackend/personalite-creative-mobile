@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -89,6 +90,7 @@ function Choice({ value, label, selected, onPress }: { value: string; label: str
 }
 
 export default function NovoEstoqueScreen() {
+  const queryClient = useQueryClient();
   const [choice, setChoice] = useState<ProductChoice>('NO');
   const [form, setForm] = useState<InventoryForm>({ ...INITIAL });
   const [categories, setCategories] = useState<InventoryCategory[]>([]);
@@ -116,8 +118,11 @@ export default function NovoEstoqueScreen() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const { data } = await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', {
-          headers: await headers(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'inventory'],
+          queryFn: async ({ signal }) => (await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', {
+            headers: await headers(), signal,
+          })).data,
         });
         const items = Array.isArray(data) ? data : data.content ?? [];
         if (!controller.signal.aborted) setCategories(items.filter(item => item.type === 'INVENTORY'));
@@ -134,8 +139,11 @@ export default function NovoEstoqueScreen() {
     void (async () => {
       setLoadingProducts(true); setProductsError(false);
       try {
-        const { data } = await api.get<{ content: Product[] }>('/products', {
-          params: { page: 0, size: 100 }, headers: await headers(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['products', 'list', { page: 0, size: 100 }],
+          queryFn: async ({ signal }) => (await api.get<{ content: Product[] }>('/products', {
+            params: { page: 0, size: 100 }, headers: await headers(), signal,
+          })).data,
         });
         if (!controller.signal.aborted) setProducts(data.content ?? []);
       } catch (error) {
@@ -151,8 +159,11 @@ export default function NovoEstoqueScreen() {
     void (async () => {
       setLoadingCharacteristics(true); setCharacteristics(null); setCharacteristicsError(false);
       try {
-        const { data } = await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(selectedProduct.id)}`, {
-          headers: await headers(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['products', 'detail', selectedProduct.id],
+          queryFn: async ({ signal }) => (await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(selectedProduct.id)}`, {
+            headers: await headers(), signal,
+          })).data,
         });
         if (!controller.signal.aborted) setCharacteristics(data);
       } catch (error) {
@@ -196,7 +207,10 @@ export default function NovoEstoqueScreen() {
         const categoryName = selectedProduct.category.trim();
         if (!categoryName) throw new Error('O produto selecionado não possui categoria.');
         if (!inventoryCategory) {
-          const { data } = await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', { headers: authorization });
+          const data = await queryClient.fetchQuery({
+            queryKey: ['categories', 'inventory'],
+            queryFn: async ({ signal }) => (await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', { headers: authorization, signal })).data,
+          });
           const existing = Array.isArray(data) ? data : data.content ?? [];
           inventoryCategory = existing.find(item => item.type === 'INVENTORY' && item.name === categoryName);
         }
@@ -204,6 +218,7 @@ export default function NovoEstoqueScreen() {
           const { data } = await api.post<InventoryCategory>('/categories', { name: categoryName, type: 'INVENTORY' }, { headers: authorization });
           inventoryCategory = data;
           setCategories(previous => [...previous, data]);
+          void queryClient.invalidateQueries({ queryKey: ['categories'] });
         }
       }
       if (!inventoryCategory) throw new Error('Selecione uma categoria válida do estoque.');
@@ -215,6 +230,8 @@ export default function NovoEstoqueScreen() {
         material: optional(form.material), brand: optional(form.brand), model: optional(form.model),
         sku: choice === 'YES' ? selectedProduct!.code : optional(form.sku),
       }, { headers: authorization });
+      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      void queryClient.invalidateQueries({ queryKey: ['estoque'] });
       Alert.alert('Sucesso', 'Item cadastrado no estoque com sucesso.', [{ text: 'OK', onPress: () => router.replace('/estoque') }]);
     } catch (error) { Alert.alert('Erro', getError(error)); }
     finally { setSaving(false); }

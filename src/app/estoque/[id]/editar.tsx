@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -109,6 +110,7 @@ function SelectField({ label, value, options, onPress, disabled = false }: {
   </Pressable></Field>;
 }
 export default function EditarEstoqueScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const [inventory, setInventory] = useState<Inventory | null>(null);
@@ -136,21 +138,36 @@ export default function EditarEstoqueScreen() {
       try {
         if (!id) throw new Error('Identificador do item inválido.');
         const headers = await authHeaders();
-        const [itemResponse, categoriesResponse, productsResponse] = await Promise.all([
-          api.get<Inventory>(`/inventory/${encodeURIComponent(id)}`, { headers, signal: controller.signal }),
-          api.get<Category[] | { content: Category[] }>('/categories', { params: { type: 'INVENTORY' }, headers, signal: controller.signal }),
-          api.get<{ content: Product[] }>('/products', { params: { page: 0, size: 100 }, headers, signal: controller.signal }),
+        const forceRefresh = refreshKey > 0;
+        const [item, categoryData, productData] = await Promise.all([
+          queryClient.fetchQuery({
+            queryKey: ['inventory', 'detail', id],
+            staleTime: forceRefresh ? 0 : undefined,
+            queryFn: async ({ signal }) => (await api.get<Inventory>(`/inventory/${encodeURIComponent(id)}`, { headers, signal })).data,
+          }),
+          queryClient.fetchQuery({
+            queryKey: ['categories', 'inventory'],
+            staleTime: forceRefresh ? 0 : 24 * 60 * 60 * 1000,
+            queryFn: async ({ signal }) => (await api.get<Category[] | { content: Category[] }>('/categories', { params: { type: 'INVENTORY' }, headers, signal })).data,
+          }),
+          queryClient.fetchQuery({
+            queryKey: ['products', 'list', { page: 0, size: 100 }],
+            staleTime: forceRefresh ? 0 : undefined,
+            queryFn: async ({ signal }) => (await api.get<{ content: Product[] }>('/products', { params: { page: 0, size: 100 }, headers, signal })).data,
+          }),
         ]);
-        const item = itemResponse.data;
-        const categoryList = Array.isArray(categoriesResponse.data) ? categoriesResponse.data : categoriesResponse.data.content ?? [];
+        const categoryList = Array.isArray(categoryData) ? categoryData : categoryData.content ?? [];
         let productCharacteristics: ProductCharacteristics | null = null;
         if (item.productId) {
-          const response = await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(item.productId)}`, { headers, signal: controller.signal });
-          productCharacteristics = response.data;
+          productCharacteristics = await queryClient.fetchQuery({
+            queryKey: ['products', 'detail', item.productId],
+            staleTime: forceRefresh ? 0 : undefined,
+            queryFn: async ({ signal }) => (await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(item.productId!)}`, { headers, signal })).data,
+          });
         }
         if (controller.signal.aborted) return;
         const values = toForm(item);
-        const productList = Array.isArray(productsResponse.data?.content) ? productsResponse.data.content : [];
+        const productList = Array.isArray(productData?.content) ? productData.content : [];
         setInventory(item); setCategories(categoryList.filter(c => c.type === 'INVENTORY'));
         setProducts(productList); setProductId(item.productId); setProductChoice(item.productId ? 'YES' : 'NO');
         setProductSearch(productList.find(p => p.id === item.productId)?.name ?? '');
@@ -164,7 +181,7 @@ export default function EditarEstoqueScreen() {
     };
     void load();
     return () => controller.abort();
-  }, [id, refreshKey]);
+  }, [id, refreshKey, queryClient]);
 
   const change = (field: EditableField, value: string) => {
     setForm(previous => previous ? { ...previous, [field]: value } : previous);
@@ -195,7 +212,10 @@ export default function EditarEstoqueScreen() {
     setCategoryId(categories.find(c => c.name === product.category)?.id ?? '');
     try {
       const headers = await authHeaders();
-      const { data } = await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(product.id)}`, { headers });
+      const data = await queryClient.fetchQuery({
+        queryKey: ['products', 'detail', product.id],
+        queryFn: async ({ signal }) => (await api.get<ProductCharacteristics>(`/products/${encodeURIComponent(product.id)}`, { headers, signal })).data,
+      });
       setCharacteristics(data);
     } catch (cause) { Alert.alert('Erro', errorMessage(cause)); }
     finally { setLoadingCharacteristics(false); }
@@ -233,6 +253,10 @@ export default function EditarEstoqueScreen() {
     try {
       const headers = await authHeaders();
       await api.patch(`/inventory/${encodeURIComponent(id)}`, payload, { headers });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+      ]);
       Alert.alert('Sucesso', 'Item do estoque atualizado com sucesso!', [
         { text: 'OK', onPress: () => router.replace(`/estoque/${id}` as never) },
       ]);

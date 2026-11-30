@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -144,6 +145,7 @@ function Button({ label, icon, onPress, secondary = false, disabled = false }: {
 }
 
 export default function EstoqueScreen() {
+  const queryClient = useQueryClient();
   const [categories, setCategories] = useState<InventoryCategory[]>([]);
   const [draft, setDraft] = useState<Filters>({ ...EMPTY });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY });
@@ -176,7 +178,11 @@ export default function EstoqueScreen() {
       const auth = await headers();
       if (signal.aborted) return;
       const query = buildParams(applied, page, size, sortBy, sortDirection);
-      const { data } = await api.get<InventoryPage>(`/inventory?${query}`, { headers: auth, signal });
+      const data = await queryClient.fetchQuery({
+        queryKey: ['inventory', 'list', query],
+        queryFn: async ({ signal: querySignal }) =>
+          (await api.get<InventoryPage>(`/inventory?${query}`, { headers: auth, signal: querySignal })).data,
+      });
       if (!signal.aborted) setResult(data);
     } catch (cause) {
       if (signal.aborted || axios.isCancel(cause)) return;
@@ -189,7 +195,7 @@ export default function EstoqueScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [applied, page, size, sortBy, sortDirection]);
+  }, [applied, page, size, sortBy, sortDirection, queryClient]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,19 +209,29 @@ export default function EstoqueScreen() {
       try {
         const auth = await headers();
         if (controller.signal.aborted) return;
-        const { data } = await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', {
-          params: { type: 'INVENTORY' }, headers: auth, signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'inventory'],
+          staleTime: 24 * 60 * 60 * 1000,
+          queryFn: async ({ signal }) =>
+            (await api.get<InventoryCategory[] | { content: InventoryCategory[] }>('/categories', {
+              params: { type: 'INVENTORY' }, headers: auth, signal,
+            })).data,
         });
         const items = Array.isArray(data) ? data : data?.content ?? [];
         if (!controller.signal.aborted) setCategories(items.filter(item => item.type === 'INVENTORY'));
       } catch { /* Categorias opcionais: mantém a consulta principal disponível. */ }
     })();
     return () => controller.abort();
-  }, []);
+  }, [queryClient, reloadKey]);
 
   const apply = () => { setPage(0); setApplied({ ...draft }); setFiltersOpen(false); };
   const clear = () => { setDraft({ ...EMPTY }); setApplied({ ...EMPTY }); setPage(0); setFiltersOpen(false); };
-  const refresh = () => { setRefreshing(true); setReloadKey(previous => previous + 1); };
+  const refresh = () => {
+    setRefreshing(true);
+    void queryClient.invalidateQueries({ queryKey: ['inventory'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['categories', 'inventory'], refetchType: 'none' });
+    setReloadKey(previous => previous + 1);
+  };
   const pick = (title: string, value: string, options: Option[], onPick: (value: string) => void) =>
     setPicker({ title, value, options, onPick });
   function selection(label: string, value: string, options: Option[], onPick: (value: string) => void, disabled = false) {
