@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -173,6 +174,7 @@ function Section({ children, title }: { children: ReactNode; title: string }) {
   return <View style={s.section}><Text style={s.sectionTitle}>{title}</Text>{children}</View>;
 }
 export default function DespesasScreen() {
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Filters>({ ...EMPTY });
   const [applied, setApplied] = useState<Filters>({ ...EMPTY });
   const [advanced, setAdvanced] = useState(false);
@@ -229,11 +231,18 @@ export default function DespesasScreen() {
     </View>;
 
   const fetchExpenses = useCallback(async (signal: AbortSignal) => {
-    setLoading(true); setError(null);
+    const params = buildParams(applied, page, size, sortBy, sortDirection);
+    const queryKey = ['expenses', 'list', params] as const;
+    const cached = queryClient.getQueryData<ExpensesPage>(queryKey);
+    if (cached) setResult(cached);
+    setLoading(!cached); setError(null);
     try {
-      const headers = await authHeaders();
-      const { data } = await api.get<ExpensesPage>('/expenses', {
-        params: buildParams(applied, page, size, sortBy, sortDirection), headers, signal,
+      const data = await queryClient.fetchQuery({
+        queryKey,
+        queryFn: async ({ signal: requestSignal }) => {
+          const headers = await authHeaders();
+          return (await api.get<ExpensesPage>('/expenses', { params, headers, signal: requestSignal })).data;
+        },
       });
       if (signal.aborted) return;
       setResult(data);
@@ -245,17 +254,23 @@ export default function DespesasScreen() {
         const labels: Record<string, string> = {};
         let index = 0, totalProductPages = 1;
         while (index < totalProductPages && missingIds.size && !signal.aborted) {
-          const response = await api.get<{ content: ProductSummary[]; totalPages: number }>('/products', {
-            params: { page: index, size: 100 }, headers, signal,
+          const productPage = await queryClient.fetchQuery({
+            queryKey: ['products', 'list', { page: index, size: 100 }],
+            queryFn: async ({ signal: requestSignal }) => {
+              const headers = await authHeaders();
+              return (await api.get<{ content: ProductSummary[]; totalPages: number }>('/products', {
+                params: { page: index, size: 100 }, headers, signal: requestSignal,
+              })).data;
+            },
           });
-          for (const product of response.data.content ?? []) {
+          for (const product of productPage.content ?? []) {
             if (!missingIds.has(product.id)) continue;
             const category = product.category;
             const label = typeof category === 'string' ? category : category?.name ?? category?.label;
             if (label) labels[product.id] = label;
             missingIds.delete(product.id);
           }
-          totalProductPages = response.data.totalPages ?? 1;
+          totalProductPages = productPage.totalPages ?? 1;
           index++;
         }
         if (!signal.aborted) setProductCategories(labels);
@@ -271,7 +286,7 @@ export default function DespesasScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [applied, page, size, sortBy, sortDirection]);
+  }, [applied, page, size, sortBy, sortDirection, queryClient]);
   useEffect(() => {
     const controller = new AbortController(); void fetchExpenses(controller.signal);
     return () => controller.abort();
@@ -280,9 +295,12 @@ export default function DespesasScreen() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const headers = await authHeaders();
-        const { data } = await api.get<Category[] | { content: Category[] }>('/categories', {
-          params: { type: 'EXPENSE' }, headers, signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'expense'],
+          staleTime: 24 * 60 * 60 * 1000,
+          queryFn: async ({ signal }) => (await api.get<Category[] | { content: Category[] }>('/categories', {
+            params: { type: 'EXPENSE' }, headers: await authHeaders(), signal,
+          })).data,
         });
         if (controller.signal.aborted) return;
         const list = Array.isArray(data) ? data : data.content ?? [];
@@ -290,35 +308,51 @@ export default function DespesasScreen() {
       } catch { if (!controller.signal.aborted) setCategories([]); }
     })();
     return () => controller.abort();
-  }, []);
+  }, [queryClient]);
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      setSummaryLoading(true);
+      const cached = queryClient.getQueryData<{ total: number; paid: number; remaining: number; cancelled: number }>(['expenses', 'summary']);
+      if (cached) setSummary(cached);
+      setSummaryLoading(!cached);
       try {
-        const headers = await authHeaders();
-        const totals = { total: 0, paid: 0, remaining: 0, cancelled: 0 };
-        let index = 0, pages = 1;
-        while (index < pages && !controller.signal.aborted) {
-          const { data } = await api.get<ExpensesPage>('/expenses', {
-            params: { page: index, size: 100 }, headers, signal: controller.signal,
-          });
-          for (const expense of data.content ?? []) {
-            const value = Number(expense.value) || 0;
-            const paid = Number(expense.paidAmount) || 0;
-            if (expense.status === 'CANCELLED') totals.cancelled += value;
-            else { totals.total += value; totals.paid += paid; totals.remaining += Math.max(0, value - paid); }
-          }
-          pages = data.totalPages ?? 1;
-          index++;
-        }
+        const totals = await queryClient.fetchQuery({
+          queryKey: ['expenses', 'summary'],
+          queryFn: async ({ signal }) => {
+            const headers = await authHeaders();
+            const values = { total: 0, paid: 0, remaining: 0, cancelled: 0 };
+            let index = 0, pages = 1;
+            while (index < pages && !signal?.aborted) {
+              const data = await queryClient.fetchQuery({
+                queryKey: ['expenses', 'list', { page: index, size: 100 }],
+                queryFn: async ({ signal: pageSignal }) => (await api.get<ExpensesPage>('/expenses', {
+                  params: { page: index, size: 100 }, headers, signal: pageSignal,
+                })).data,
+              });
+              for (const expense of data.content ?? []) {
+                const value = Number(expense.value) || 0;
+                const paid = Number(expense.paidAmount) || 0;
+                if (expense.status === 'CANCELLED') values.cancelled += value;
+                else { values.total += value; values.paid += paid; values.remaining += Math.max(0, value - paid); }
+              }
+              pages = data.totalPages ?? 1;
+              index++;
+            }
+            return values;
+          },
+        });
         if (!controller.signal.aborted) setSummary(totals);
       } catch {
-        if (!controller.signal.aborted) setSummary({ total: 0, paid: 0, remaining: 0, cancelled: 0 });
+        if (!controller.signal.aborted && !cached) setSummary({ total: 0, paid: 0, remaining: 0, cancelled: 0 });
       } finally { if (!controller.signal.aborted) setSummaryLoading(false); }
     })();
     return () => controller.abort();
-  }, [reload]);
+  }, [reload, queryClient]);
+  const refreshData = () => {
+    void queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    void queryClient.invalidateQueries({ queryKey: ['products'] });
+    setReload(previous => previous + 1);
+  };
   const apply = () => {
     for (const key of DATE_FIELDS) {
       if (draft[key].trim() && !toApiDate(draft[key].trim(), DATE_TIME_FIELDS.includes(key))) {
@@ -373,14 +407,14 @@ export default function DespesasScreen() {
         renderItem={renderExpense}
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setReload(n => n + 1); }} tintColor={C.gold} colors={[C.gold]}/>}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); refreshData(); }} tintColor={C.gold} colors={[C.gold]}/>}
         ListHeaderComponent={<>
           <View style={s.topbar}>
             <Pressable onPress={() => setMenuOpen(true)} style={s.topbarIcon} accessibilityLabel="Abrir menu">
               <Ionicons name="menu-outline" size={27} color={C.ink}/>
             </Pressable>
             <Text style={s.topbarTitle}>Despesas</Text>
-            <Pressable onPress={() => setReload(n => n + 1)} style={s.topbarIcon} accessibilityLabel="Atualizar despesas">
+            <Pressable onPress={refreshData} style={s.topbarIcon} accessibilityLabel="Atualizar despesas">
               <Ionicons name="refresh-outline" size={22} color={C.gold}/>
             </Pressable>
           </View>
@@ -425,9 +459,9 @@ export default function DespesasScreen() {
               <View style={s.column}>{selectField('Direção', sortDirection, [{ value: 'DESC', label: 'Decrescente' }, { value: 'ASC', label: 'Crescente' }], v => { setSortDirection(v); setPage(0); })}</View>
               <View style={s.column}>{selectField('Por página', String(size), [10, 20, 50, 100].map(n => ({ value: String(n), label: String(n) })), v => { setSize(Number(v)); setPage(0); })}</View>
             </View>
-            <View style={s.refreshRow}><Button title="Atualizar" icon="refresh-outline" secondary disabled={loading} onPress={() => setReload(n => n + 1)} /></View>
+            <View style={s.refreshRow}><Button title="Atualizar" icon="refresh-outline" secondary disabled={loading} onPress={refreshData} /></View>
             {loading && <View style={s.feedback}><ActivityIndicator size="large" color={C.gold}/><Text style={s.helper}>Carregando...</Text></View>}
-            {error && <View style={s.feedback}><Text style={s.errorText}>{error}</Text><Button title="Tentar novamente" secondary onPress={() => setReload(n => n + 1)}/></View>}
+            {error && <View style={s.feedback}><Text style={s.errorText}>{error}</Text><Button title="Tentar novamente" secondary onPress={refreshData}/></View>}
             {!loading && !error && !result?.content?.length && <View style={s.feedback}><Ionicons name="wallet-outline" size={38} color={C.gold}/><Text style={s.helper}>Nenhuma despesa encontrada.</Text></View>}
           </Section>
         </>}

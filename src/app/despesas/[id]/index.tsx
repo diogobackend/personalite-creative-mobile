@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -98,6 +99,7 @@ function NavigationButton({ label, icon, onPress, primary = false }: {
 }
 
 export default function DetalheDespesaScreen() {
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string | string[] }>();
   const id = typeof params.id === 'string' ? params.id : params.id?.[0] ?? '';
   const [expense, setExpense] = useState<Expense | null>(null);
@@ -110,11 +112,19 @@ export default function DetalheDespesaScreen() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const load = useCallback(async (signal: AbortSignal) => {
-    setLoading(true);
+    const cachedExpense = id ? queryClient.getQueryData<Expense>(['expenses', 'detail', id]) : undefined;
+    setLoading(!cachedExpense);
+    if (cachedExpense) setExpense(cachedExpense);
     setError(null);
-    setMovements([]);
     setMovementsError(false);
-    setProducts({});
+    const cachedMovements = queryClient.getQueryData<MovementResponse>(['movements', 'list', { page: 0, size: 100 }]);
+    if (cachedMovements) {
+      const all = Array.isArray(cachedMovements) ? cachedMovements : 'content' in cachedMovements ? cachedMovements.content : [cachedMovements];
+      setMovements(all.filter(m => m.origin === 'EXPENSE' && m.originId === id && m.operation !== 'CREATED')
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+    } else setMovements([]);
+    const cachedProducts = queryClient.getQueryData<{ content: Product[] }>(['products', 'list', { page: 0, size: 100 }]);
+    setProducts(cachedProducts ? Object.fromEntries(cachedProducts.content.map(p => [p.id, p])) : {});
     try {
       if (!id) throw new Error('Identificador da despesa inválido.');
       const token = await SecureStore.getItemAsync('access_token');
@@ -123,19 +133,29 @@ export default function DetalheDespesaScreen() {
         throw new Error('Sessão inválida. Faça login novamente.');
       }
       const headers = { Authorization: `Bearer ${token}` };
-      const response = await api.get<Expense>(`/expenses/${encodeURIComponent(id)}`, { headers, signal });
+      const data = await queryClient.fetchQuery({
+        queryKey: ['expenses', 'detail', id],
+        queryFn: async ({ signal }) => (await api.get<Expense>(`/expenses/${encodeURIComponent(id)}`, { headers, signal })).data,
+      });
       if (signal.aborted) return;
-      setExpense(response.data);
+      setExpense(data);
+      setLoading(false);
 
       const [movementResult, productResult] = await Promise.allSettled([
-        api.get<MovementResponse>('/moviments', { headers, params: { page: 0, size: 100 }, signal }),
-        response.data.products?.length
-          ? api.get<{ content: Product[] }>('/products', { headers, params: { page: 0, size: 100 }, signal })
+        queryClient.fetchQuery({
+          queryKey: ['movements', 'list', { page: 0, size: 100 }],
+          queryFn: async ({ signal }) => (await api.get<MovementResponse>('/moviments', { headers, params: { page: 0, size: 100 }, signal })).data,
+        }),
+        data.products?.length
+          ? queryClient.fetchQuery({
+              queryKey: ['products', 'list', { page: 0, size: 100 }],
+              queryFn: async ({ signal }) => (await api.get<{ content: Product[] }>('/products', { headers, params: { page: 0, size: 100 }, signal })).data,
+            })
           : Promise.resolve(null),
       ]);
       if (signal.aborted) return;
       if (movementResult.status === 'fulfilled') {
-        const data = movementResult.value.data;
+        const data = movementResult.value;
         const all = Array.isArray(data) ? data : 'content' in data ? data.content : [data];
         setMovements(all.filter(m => m.origin === 'EXPENSE' && m.originId === id && m.operation !== 'CREATED')
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
@@ -143,7 +163,7 @@ export default function DetalheDespesaScreen() {
         setMovementsError(true);
       }
       if (productResult.status === 'fulfilled' && productResult.value) {
-        const items = productResult.value.data.content;
+        const items = productResult.value.content;
         setProducts(Object.fromEntries(items.map(p => [p.id, p])));
       }
     } catch (cause) {
@@ -153,7 +173,7 @@ export default function DetalheDespesaScreen() {
     } finally {
       if (!signal.aborted) { setLoading(false); setRefreshing(false); }
     }
-  }, [id]);
+  }, [id, queryClient]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -161,7 +181,14 @@ export default function DetalheDespesaScreen() {
     return () => controller.abort();
   }, [load, reloadKey]);
 
-  const refresh = () => { setRefreshing(true); setReloadKey(n => n + 1); };
+  const refresh = () => {
+    setRefreshing(true);
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['expenses', 'detail', id], refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: ['movements', 'list', { page: 0, size: 100 }], refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: ['products', 'list', { page: 0, size: 100 }], refetchType: 'none' }),
+    ]).then(() => setReloadKey(n => n + 1));
+  };
   const status = expense?.status;
   return <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"

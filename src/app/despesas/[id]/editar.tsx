@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -86,6 +87,7 @@ function Button({ label, icon, onPress, secondary, disabled }: {
   </Pressable>;
 }
 export default function EditarDespesa() {
+  const queryClient = useQueryClient();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [original, setOriginal] = useState<Expense | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -119,15 +121,20 @@ export default function EditarDespesa() {
     void (async () => {
       try {
         const auth = await headers();
-        const [expenseResponse, categoryResponse] = await Promise.all([
-          api.get<Expense>(`/expenses/${encodeURIComponent(id)}`, { headers: auth, signal: controller.signal }),
-          api.get<Category[] | { content: Category[] }>('/categories', { params: { type: 'EXPENSE' }, headers: auth, signal: controller.signal }),
+        const [expense, data] = await Promise.all([
+          queryClient.fetchQuery({
+            queryKey: ['expenses', 'detail', id],
+            queryFn: async ({ signal }) => (await api.get<Expense>(`/expenses/${encodeURIComponent(id)}`, { headers: auth, signal })).data,
+          }),
+          queryClient.fetchQuery({
+            queryKey: ['categories', 'expense'],
+            staleTime: 24 * 60 * 60 * 1000,
+            queryFn: async ({ signal }) => (await api.get<Category[] | { content: Category[] }>('/categories', { params: { type: 'EXPENSE' }, headers: auth, signal })).data,
+          }),
         ]);
         if (controller.signal.aborted) return;
-        const expense = expenseResponse.data;
         setOriginal(expense);
         setStatus(expense.status);
-        const data = categoryResponse.data;
         setCategories((Array.isArray(data) ? data : data.content ?? []).filter(category => category.type === 'EXPENSE'));
         setForm({ name: expense.name, description: expense.description ?? '', value: String(expense.value),
           category: expense.category, categoryId: expense.categoryId ?? '', allocationType: expense.allocationType,
@@ -145,8 +152,11 @@ export default function EditarDespesa() {
     setLoadingOptions(true);
     void (async () => {
       try {
-        const { data } = await api.get<{ content: Product[] }>('/products', {
-          params: { page: 0, size: 100 }, headers: await headers(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['products', 'list', { page: 0, size: 100 }],
+          queryFn: async ({ signal }) => (await api.get<{ content: Product[] }>('/products', {
+            params: { page: 0, size: 100 }, headers: await headers(), signal,
+          })).data,
         });
         if (!controller.signal.aborted) {
           setProducts(data.content ?? []);
@@ -164,8 +174,11 @@ export default function EditarDespesa() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const { data } = await api.get<{ content: Stock[] } | Stock[]>('/inventory', {
-          params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }, headers: await headers(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['inventory', 'list', { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }],
+          queryFn: async ({ signal }) => (await api.get<{ content: Stock[] } | Stock[]>('/inventory', {
+            params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }, headers: await headers(), signal,
+          })).data,
         });
         if (!controller.signal.aborted) setInventory(Array.isArray(data) ? data : data.content ?? []);
       } catch (e) { if (!controller.signal.aborted && !axios.isCancel(e)) Alert.alert('Erro', errorMessage(e)); }
@@ -236,6 +249,10 @@ export default function EditarDespesa() {
     setSaving(true);
     try {
       await api.patch(`/expenses/${encodeURIComponent(id!)}`, payload, { headers: await headers() });
+      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      void queryClient.invalidateQueries({ queryKey: ['movements'] });
+      void queryClient.invalidateQueries({ queryKey: ['movimentacoes'] });
+      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
       Alert.alert('Sucesso', 'Despesa atualizada com sucesso!', [{ text: 'OK', onPress: () => router.replace('/despesas') }]);
     } catch (e) { Alert.alert('Erro', errorMessage(e)); }
     finally { setSaving(false); }

@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
@@ -99,6 +100,7 @@ function Button({ text, onPress, icon, secondary = false, disabled = false }: {
 }
 
 export default function NovaDespesaScreen() {
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<Form>({ ...INITIAL });
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -130,7 +132,11 @@ export default function NovaDespesaScreen() {
     let active = true;
     void (async () => {
       try {
-        const { data } = await api.get<Category[] | { content: Category[] }>('/categories', { headers: await getHeaders() });
+        const data = await queryClient.fetchQuery({
+          queryKey: ['categories', 'expense', 'all'],
+          staleTime: 24 * 60 * 60 * 1000,
+          queryFn: async ({ signal }) => (await api.get<Category[] | { content: Category[] }>('/categories', { headers: await getHeaders(), signal })).data,
+        });
         const all = Array.isArray(data) ? data : data.content;
         if (active) setCategories(all.filter(category => category.type === 'EXPENSE'));
       } catch (error) {
@@ -146,9 +152,12 @@ export default function NovaDespesaScreen() {
     setLoadingProducts(true);
     void (async () => {
       try {
-        const { data } = await api.get<{ content: Product[] }>('/products', {
-          params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
-          headers: await getHeaders(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['products', 'list', { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }],
+          queryFn: async ({ signal }) => (await api.get<{ content: Product[] }>('/products', {
+            params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
+            headers: await getHeaders(), signal,
+          })).data,
         });
         if (!controller.signal.aborted) setProducts(data.content ?? []);
       } catch (error) {
@@ -164,9 +173,12 @@ export default function NovaDespesaScreen() {
     setLoadingInventory(true);
     void (async () => {
       try {
-        const { data } = await api.get<{ content: InventoryItem[] } | InventoryItem[]>('/inventory', {
-          params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
-          headers: await getHeaders(), signal: controller.signal,
+        const data = await queryClient.fetchQuery({
+          queryKey: ['inventory', 'list', { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' }],
+          queryFn: async ({ signal }) => (await api.get<{ content: InventoryItem[] } | InventoryItem[]>('/inventory', {
+            params: { page: 0, pageSize: 100, sortBy: 'name', sortDirection: 'ASC' },
+            headers: await getHeaders(), signal,
+          })).data,
         });
         const items = Array.isArray(data) ? data : data.content;
         if (!controller.signal.aborted) setInventory(items ?? []);
@@ -243,6 +255,13 @@ export default function NovaDespesaScreen() {
     setSaving(true);
     try {
       await api.post('/expenses', payload, { headers: await getHeaders() });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+        queryClient.invalidateQueries({ queryKey: ['movements'] }),
+        queryClient.invalidateQueries({ queryKey: ['movimentacoes'] }),
+        queryClient.invalidateQueries({ queryKey: ['moviments'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+      ]);
       Alert.alert('Sucesso', 'Despesa cadastrada com sucesso!', [{ text: 'OK', onPress: () => router.replace('/despesas' as never) }]);
     } catch (error) {
       Alert.alert('Erro ao cadastrar', requestError(error));
